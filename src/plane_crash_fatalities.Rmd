@@ -1,250 +1,659 @@
 ---
-title: "Plane Crash Fatalities"
+title: "What makes a plane crash deadly?"
+author: "Raeesa Dhoda"
+date: "First written August 2024 for CS555 Foundations of Machine Learning (Boston University); revised November 2026"
 output: github_document
-date: "2024-08-14"
 ---
 
 ```{r setup, include=FALSE}
-# Packages: install once with install.packages("here")
+# Packages (install once):
+# install.packages(c("here", "tidymodels", "ranger", "forcats"))
 library(here)
+library(tidymodels)
+library(forcats)
+library(ranger) # random forest engine
+tidymodels_prefer()
 
 # Relative path so chart links in the rendered .md work on GitHub
-knitr::opts_chunk$set(fig.path = "../figures/", dpi = 150)
+knitr::opts_chunk$set(
+  echo = FALSE, message = FALSE, warning = FALSE,
+  fig.path = "../figures/", dpi = 150, fig.width = 8, fig.height = 4.5
+)
+
+# House style: one accent colour for the group under discussion, grey for the rest
+accent <- "#B5302F"
+grey <- "#9AA0A6"
+source_caption <- paste(
+  "Source: Kaggle plane crashes dataset, 1918 to June 2022.",
+  "Crashes with a recorded number of people on board."
+)
+theme_set(
+  theme_minimal(base_size = 11) +
+    theme(
+      plot.title = element_text(face = "bold"),
+      plot.title.position = "plot",
+      plot.caption = element_text(colour = grey, hjust = 0),
+      plot.caption.position = "plot",
+      panel.grid.minor = element_blank(),
+      panel.grid.major.y = element_blank(),
+      plot.margin = margin(6, 24, 6, 6)
+    )
+)
+
+# Small formatting helpers for numbers quoted in the text
+num <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+pct <- function(x, accuracy = 1) scales::percent(x, accuracy = accuracy)
+fmt_p <- function(p) ifelse(p < 0.001, "< 0.001", paste("=", formatC(p, digits = 2, format = "g")))
+people <- function(n) ifelse(n == 1, "1 person", paste(n, "people"))
+v2 <- function(v) sprintf("%.2f", v)
+pts <- function(x) paste(format(round(abs(x) * 100, 1), nsmall = 1), "percentage points")
+
+# Share of crashes with at least one death, by group
+share_by <- function(data, var) {
+  data |>
+    group_by({{ var }}) |>
+    summarise(
+      n = n(),
+      fatal_share = mean(fatal),
+      median_deaths = median(total_fatalities),
+      .groups = "drop"
+    ) |>
+    arrange(desc(fatal_share))
+}
+
+set.seed(2024)
 ```
 
-# Plane Crash Fatalities
+## Why this question
 
-**Author:** Raeesa Dhoda
+Flying has never been safer, but crashes still happen, and some are far deadlier than others. This project asks what separates a crash that everyone walks away from and one that kills. It started as my final project for CS555 at Boston University in 2024, where I answered four questions with classical tests. Revisiting it in 2026, I fixed several mistakes in that version, used the full dataset, and added the step the module title promised: a model that predicts whether a crash will be fatal.
 
-### Introduction
+The data covers aircraft accidents worldwide from 1918 to mid-2022, one row per crash, with the operator, type of flight, phase of flight, region, number of people on board, deaths and the recorded cause ([Kaggle](https://www.kaggle.com/code/abeperez/exploring-trends-on-passenger-airline-crashes)).
 
-Despite significant advancements in both technology and safety protocols, plane crashes still pose a grave threat. Understanding the factors that contribute to plane crash fatalities could inform preventive measures in the aviation industry.
+One thing to keep in mind throughout: the data only contains crashes. With no record of how many flights took place, nothing here says how risky it is to fly. It describes what tends to happen *once a crash has occurred*.
 
-This project explores a dataset (<https://www.kaggle.com/code/abeperez/exploring-trends-on-passenger-airline-crashes>) containing a record of every aircraft mishap between the years of 1918 and 2022, some of which culminated in fatalities and others of which did not.
-
-It delineates every flight record that suffered a crash in that interval, and the following information pertinent to each record:
-
--   Airline operator
--   Region in which the accident took place
--   Number of passengers aboard
--   Consequential fatalities
--   Reason for the calamity
-
-The objective of this research is to assess the relationship between various factors, such as *region*, *flight_type* or *crash_cause*, and the number of fatalities in plane crashes. By answering the following research questions, we aim to uncover patterns or associations that could potentially guide improvements in aviation safety standards:
-
-1.  Is there a significant difference in the number of fatalities between any two flight types (let us examine the most frequent two)?
-
-2.  Is there a significant difference in the proportion of flights that result in fatalities between the aforementioned flight types?
-
-3.  Does the cause of the crash significantly affect the likelihood of fatalities?
-
-4.  How does the region affect the number of fatalities in plane crashes?
-
-------------------------------------------------------------------------
+## Preparing the data
 
 ```{r load_data}
-plane_crashes <- read.csv(here("data", "plane_crashes_database.csv"), fileEncoding = "UTF-8-BOM")
-plane_crashes <- data.frame(plane_crashes)
-plane_crashes$year <- substr(plane_crashes$date, 1, 4)
-plane_crashes$date <- NULL
-plane_crashes$flight_phase <- NULL
-columns <- c("operator", "flight_type", "country", "region", "total_on_board",
-             "crew_on_board", "crew_fatalities", "passengers_on_board",
-             "passenger_fatalities", "total_fatalities", "total_survivors", 
-             "crash_cause", "year")
-plane_crashes <- na.omit(plane_crashes[columns])
-plane_crashes$has_fatalities <- ifelse(plane_crashes$total_fatalities > 0, 1, 0)
-plane_crashes <- plane_crashes[plane_crashes$region != "World", ]
+raw <- read.csv(
+  here("data", "plane_crashes_database.csv"),
+  fileEncoding = "UTF-8-BOM", na.strings = c("", "NA")
+)
 
-head(plane_crashes)
+with_location <- raw |>
+  filter(!is.na(region), !is.na(country), region != "World")
 
-set.seed(3286)
+crashes <- with_location |>
+  filter(total_on_board > 0) |>
+  mutate(
+    date = as.Date(substr(date, 1, 10)),
+    year = as.integer(format(date, "%Y")),
+    decade = paste0(floor(year / 10) * 10, "s"),
+    fatal = total_fatalities > 0,
+    flight_phase = coalesce(flight_phase, "Unknown"),
+    across(c(flight_type, flight_phase, region, crash_cause), factor)
+  )
 
-sampled_plane_crashes <- plane_crashes[sample(nrow(plane_crashes), 1000), ]
+n_raw <- nrow(raw)
+n_no_location <- n_raw - nrow(with_location)
+n_zero_board <- nrow(with_location) - nrow(crashes)
+zero_board_fatal <- mean(with_location$total_fatalities[with_location$total_on_board == 0] > 0)
+last_date <- trimws(format(max(crashes$date), "%e %B %Y"))
+
+overall_fatal <- mean(crashes$fatal)
+all_killed <- mean(crashes$total_fatalities >= crashes$total_on_board)
+
+# How well does each factor on its own separate fatal from survivable crashes?
+# One logistic regression per factor, scored by ROC AUC
+fatal_truth <- factor(crashes$fatal, levels = c(TRUE, FALSE))
+single_auc <- tibble(
+  factor = c("Phase of flight", "Cause", "Flight type", "Region"),
+  var = c("flight_phase", "crash_cause", "flight_type", "region")
+) |>
+  mutate(auc = map_dbl(var, \(v) {
+    m <- glm(reformulate(v, "fatal"), family = binomial, data = crashes)
+    roc_auc_vec(fatal_truth, fitted(m))
+  })) |>
+  arrange(desc(auc))
+auc_of <- function(f) single_auc$auc[single_auc$factor == f]
+phase_rank_text <- if (single_auc$factor[1] == "Phase of flight") {
+  "ahead of every other factor"
+} else {
+  paste("second to", tolower(single_auc$factor[1]))
+}
 ```
 
-I have created an additional binary parameter, *has_fatalities*, to indicate whether a flight was casualty-free in spite of its crash or whether at least one fatality occurred as a consequence. 0 indicates no fatalities, and 1 is indicative of at least one.
+The raw file has `r num(n_raw)` crashes. I removed `r num(n_no_location)` with no country or region, or with the region recorded only as "World".
 
-To preprocess the data for analysis as it were, I have removed null values and thereby avoided potential biases or inaccuracies.
+I then removed a further `r num(n_zero_board)` crashes that list **zero people on board**. This was the most important fix. Some of these crashes still record deaths (an RAF crash in 1944 lists 13 crew killed and nobody on board), and survivors are calculated as people on board minus deaths, so they come out negative. A zero here means "not recorded", not "empty aircraft". Because only `r pct(zero_board_fatal)` of those rows record any deaths, leaving them in made crashes look far less deadly than they were, and it quietly skewed every result in the 2024 version.
 
-We also take a random sample of 1000 records to lessen the computational load and make our large data set more manageable for the following analyses, all whilst maintaining robustness.
+That leaves **`r num(nrow(crashes))` crashes**, up to `r last_date`. In `r pct(overall_fatal)` of them at least one person died, and in `r pct(all_killed)` nobody on board survived.
 
-------------------------------------------------------------------------
+## Has it changed over time?
 
-#### Question 1: Is there a significant difference in the number of fatalities between the two most frequent flight types?
+```{r time_trend}
+by_decade <- crashes |>
+  group_by(decade) |>
+  summarise(n = n(), fatal_share = mean(fatal), .groups = "drop")
 
-```{r q1_flight_type_fatalities, echo=FALSE}
-flight_type_counts <- table(plane_crashes$flight_type)
+peak <- by_decade |> filter(n >= 100) |> slice_max(fatal_share, n = 1)
+d2010 <- by_decade |> filter(decade == "2010s")
 
-sorted_flight_type_counts <- sort(flight_type_counts, decreasing = TRUE)
-
-top_two_flight_types <- head(sorted_flight_type_counts, 2)
-
-top_two_flight_types
-
-#Two-Sample Mean Test
-
-alpha <- 0.05
-
-flight_type1 <- sampled_plane_crashes[which(sampled_plane_crashes$flight_type == "Commercial"),]$total_fatalities
-
-flight_type2 <- sampled_plane_crashes[which(sampled_plane_crashes$flight_type == "Operational"),]$total_fatalities
-
-t_test_result <- t.test(flight_type1, flight_type2, alternative = 'two.sided', conf.level = (1 - alpha))
-t_test_result
-
-par(mar = c(5, 8, 4, 3)) 
-
-boxplot(total_fatalities ~ flight_type, data = sampled_plane_crashes, 
-        main = "Fatalities by Flight Type", xlab = 'Total Fatalities', ylab = '', 
-        las = 2, horizontal = TRUE, cex.axis = 0.7, cex.lab = 0.8)
+ggplot(by_decade, aes(decade, fatal_share, fill = decade == peak$decade)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = pct(fatal_share)), vjust = -0.4, size = 3.2, colour = "grey30") +
+  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
+  labs(
+    title = paste0(
+      "Crashes were deadliest in the ", peak$decade, " (", pct(peak$fatal_share),
+      " fatal); by the 2010s the share was ", pct(d2010$fatal_share)
+    ),
+    subtitle = "Share of crashes with at least one death, by decade",
+    x = NULL, y = NULL, caption = source_caption
+  )
 ```
 
-I want to evaluate the difference in the number of fatalities between the two most frequent flight types, namely Commercial and Operational flights.
+The 1940s stand out, which fits a decade dominated by wartime military flying. Since the 1980s the share of crashes that kill someone has fallen steadily. The 1910s and 2020s have few crashes (`r num(by_decade$n[by_decade$decade == "1910s"])` and `r num(by_decade$n[by_decade$decade == "2020s"])`), and the 2020s only run to mid-2022, so I wouldn't read much into either end.
 
-We use the t-test generally to determine whether there are significant differences between the means of two independent groups. In this case, it allows us to compare the average number of fatalities in both types of flights.
+## Question 1: Do Commercial and Operational crashes kill different numbers of people?
 
-With both a t-statistic of the above magnitude as well as the associated p-value of 9.4e-08, we can infer that there is indeed a highly statistically significant difference between the two, with Commercial flights having a greatly higher average number of fatalities.
+```{r q1_flight_type_fatalities}
+q1 <- crashes |>
+  filter(flight_type %in% c("Commercial", "Operational")) |>
+  mutate(flight_type = droplevels(flight_type))
 
-The low p-value also suggests that the observed difference is not due to random chance.
+# Welch two-sample t-test; Commercial is the first level, so the
+# confidence interval is for Commercial minus Operational
+q1_test <- t.test(total_fatalities ~ flight_type, data = q1)
+q1_ci <- q1_test$conf.int
 
-The confidence interval, 6.25 to 13.25, for the true difference in means does not include zero, reinforcing our conclusion that there is a higher risk or severity associated with Commercial flight crashes.
+type_summary <- crashes |>
+  group_by(flight_type) |>
+  summarise(
+    n = n(),
+    mean = mean(total_fatalities),
+    se = sd(total_fatalities) / sqrt(n()),
+    median = median(total_fatalities),
+    .groups = "drop"
+  ) |>
+  filter(n >= 100) |>
+  mutate(low = mean - 1.96 * se, high = mean + 1.96 * se)
 
-The boxplot corroborates the t-test even by exhibiting a greater variability in the count of fatalities for Commercial flights comparatively. However, the presence of outliers does serve to highlight extreme cases that might influence the overall mean.
+get_type <- function(type, col) type_summary[[col]][type_summary$flight_type == type]
+mean_c <- get_type("Commercial", "mean")
+mean_o <- get_type("Operational", "mean")
+med_c <- get_type("Commercial", "median")
+med_o <- get_type("Operational", "median")
+n_c <- get_type("Commercial", "n")
+n_o <- get_type("Operational", "n")
+top_mean <- type_summary |> slice_max(mean, n = 1)
+one_dp <- function(x) format(round(x, 1), nsmall = 1)
 
-------------------------------------------------------------------------
-
-#### Question 2: Is there a significant difference in the proportion of flights that result in fatalities between Commercial and Operational flights?
-
-```{r q2_flight_type_proportions, echo=FALSE}
-#Proportion Test
-
-flight_type1 <- "Commercial"
-flight_type2 <- "Operational"
-
-count_fatalities_ft1 <- sum(plane_crashes$flight_type == flight_type1 
-                            & plane_crashes$has_fatalities == 1)
-
-total_flights_ft1 <- sum(plane_crashes$flight_type == flight_type1)
-
-count_fatalities_ft2 <- sum(plane_crashes$flight_type == flight_type2 
-                            & plane_crashes$has_fatalities == 1)
-
-total_flights_ft2 <- sum(plane_crashes$flight_type == flight_type2)
-
-alpha <- 0.05
-
-prop_test_result <- prop.test(c(count_fatalities_ft1, count_fatalities_ft2),
-                              c(total_flights_ft1, total_flights_ft2),
-                              conf.level = (1 - alpha),
-                              alternative = "greater", 
-                              correct = FALSE)
-prop_test_result
+ggplot(type_summary, aes(mean, fct_reorder(flight_type, mean),
+                         colour = flight_type %in% c("Commercial", "Operational"))) +
+  geom_linerange(aes(xmin = low, xmax = high), linewidth = 1) +
+  geom_point(size = 3) +
+  geom_text(aes(label = one_dp(mean)), vjust = -1, size = 3.2, colour = "grey30") +
+  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_x_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.08))) +
+  labs(
+    title = paste0(
+      top_mean$flight_type, " crashes killed the most people on average (",
+      one_dp(top_mean$mean), " per crash)"
+    ),
+    subtitle = "Mean deaths per crash, with 95% confidence interval",
+    x = "Mean deaths per crash", y = NULL, caption = source_caption
+  )
 ```
 
-Above, we understood the difference in fatality count between Commercial and Operational flights. However, in order to make a well-rounded conclusion we should compare the relative proportions of either flight types with fatalities.
+Commercial and Operational are the two most common types of flight in the data, so they were the natural pair to compare, and a two-sample t-test is still the right tool. Deaths per crash are very lopsided: most crashes kill a handful of people and a few kill hundreds. That made me doubt the t-test at first, but with `r num(n_c)` Commercial and `r num(n_o)` Operational crashes, the central limit theorem means each group's average is close to normally distributed, which is what the test relies on.
 
-Let our null hypothesis be that there is no difference in proportions between Commercial and Operational flights and our alternative hypothesis be that the proportion of fatal flights does differ between either flight type.
+What the skew does change is how to describe the result. A few disasters pull the averages up, so I also report medians, which describe a typical crash.
 
-Generally, a proportion test would be used to compare two proportions. Here it serves to assess the relative risk of fatalities in the two flight types.
+Commercial crashes killed `r one_dp(mean_c)` people on average, against `r one_dp(mean_o)` for Operational crashes. That's a difference of between `r one_dp(q1_ci[1])` and `r one_dp(q1_ci[2])` deaths per crash with 95% confidence (Welch t-test, p `r fmt_p(q1_test$p.value)`). The medians point the same way: `r people(med_c)` for a typical Commercial crash and `r people(med_o)` for an Operational one. The 2024 conclusion holds, now on the full data rather than a 1,000-crash sample. When Commercial flights crash, more people die, which makes sense given they carry more people.
 
-From the proportion test conducted above, the p-value of 1 indicates that there is no statistically significant difference between the proportions of fatalities in either flight type, even in spite of observed proportions. We therefore cannot reject the null hypothesis.
+## Question 2: Are Commercial crashes more likely to kill anyone at all?
 
-The confidence interval is consistent with this, in that it includes 0 and also ranges from negative to positive values.
+```{r q2_flight_type_proportions}
+q2_counts <- q1 |>
+  group_by(flight_type) |>
+  summarise(n = n(), share = mean(fatal), fatal_crashes = sum(fatal), .groups = "drop")
 
-Ultimately, there is no significant evidence to support the claim that the proportion of fatalities is greater in one flight type compared to the other. So whilst the severity of fatalities might differ as we discovered previously, the likelihood of a crash resulting in fatalities is similar across both flight types.
+q2_test <- prop.test(q2_counts$fatal_crashes, q2_counts$n, correct = FALSE)
 
-------------------------------------------------------------------------
+share_c <- q2_counts$share[q2_counts$flight_type == "Commercial"]
+share_o <- q2_counts$share[q2_counts$flight_type == "Operational"]
+q2_higher <- as.character(q2_counts$flight_type[which.max(q2_counts$share)])
+q2_ci <- sort(abs(q2_test$conf.int))
 
-#### Question 3: Does the cause of the crash significantly affect the likelihood of fatalities?
-
-```{r q3_crash_cause, echo=FALSE}
-#ANOVA
-
-fatalities_by_crash_cause <- aggregate(total_fatalities ~ crash_cause, 
-                                       data = plane_crashes, sum)
-
-sum_fatalities <- sum(fatalities_by_crash_cause$total_fatalities)
-
-fatalities_by_crash_cause$percentage <- (fatalities_by_crash_cause$total_fatalities / sum_fatalities) * 100
-
-fatalities_by_crash_cause <- fatalities_by_crash_cause[order(fatalities_by_crash_cause$percentage, 
-                                                             decreasing = TRUE), ]
-
-barplot(fatalities_by_crash_cause$percentage,
-        names.arg = fatalities_by_crash_cause$crash_cause,
-        main = "Percentage of Total Fatalities by Cause of Crash",
-        xlab = "Crash Cause", ylab = "% of Total Fatalities", las = 2, 
-        cex.names = 0.7, ylim = c(0, 100))
-
-par(mar = c(5, 3, 4, 2)) 
-
-mosaicplot(crash_cause ~ has_fatalities, 
-           data = plane_crashes, 
-           main = "Mosaic Plot of Crash Cause vs. Has Fatalities", 
-           xlab = "Crash Cause", 
-           ylab = "Has Fatalities", 
-           color = TRUE)
-
-anova_model <- aov(has_fatalities ~ crash_cause, data = sampled_plane_crashes)
-summary(anova_model)
+knitr::kable(
+  q2_counts |>
+    transmute(
+      `Flight type` = flight_type,
+      Crashes = num(n),
+      `Crashes with a death` = num(fatal_crashes),
+      `Share fatal` = pct(share, 0.1)
+    )
+)
 ```
 
-The bar plot provides a clear visualisation of which crash causes are most deadly.
+The 2024 version concluded there was no difference here, with p = 1. That p-value was a warning sign I missed. The test was set up to check only whether Commercial crashes were *more* likely to be fatal, and with the zero-on-board rows included, the data pointed the other way, so the test could only ever say no.
 
-The mosaic plot similarly reveals to us how certain crash causes are more likely associated with fatalities.
+Running it properly (two-sided, on the cleaned data), `r pct(share_c, 0.1)` of Commercial crashes and `r pct(share_o, 0.1)` of Operational crashes killed at least one person. `r q2_higher` crashes were more likely to be fatal (p `r fmt_p(q2_test$p.value)`), though the gap is modest: between `r format(round(q2_ci[1] * 100, 1), nsmall = 1)` and `r pts(q2_ci[2])` with 95% confidence. Put together with Question 1, Commercial crashes are only slightly more likely to kill someone, but they kill more people when they do.
 
-Notice that although almost half of all occurrences can be attributed to human error, the cause with the highest fatality rate is not that but rather terrorism.
+## Question 3: Does the cause of a crash affect whether anyone dies?
 
-To determine whether the cause of the crash significantly affects the occurrence of fatalities we perform the ANOVA test which typically compares the means of three or more groups to determine whether at least one differs significantly.
+```{r q3_crash_cause}
+cause <- share_by(crashes, crash_cause)
+top_cause <- cause |> slice_max(fatal_share, n = 1)
+low_cause <- cause |> slice_min(fatal_share, n = 1)
+unknown_share <- mean(crashes$crash_cause == "Unknown")
 
-The very small p-value indicates that the effect that the crash cause has on the likelihood of fatalities is decidedly statistically significant.
+# Logistic regression: likelihood of at least one death, by cause
+cause_data <- crashes |> mutate(crash_cause = fct_relevel(crash_cause, "Technical Failure"))
+cause_glm <- glm(fatal ~ crash_cause, family = binomial, data = cause_data)
+cause_lr_p <- anova(cause_glm, test = "Chisq")$`Pr(>Chi)`[2]
+cause_or <- tidy(cause_glm) |>
+  filter(term != "(Intercept)") |>
+  mutate(
+    crash_cause = sub("^crash_cause", "", term),
+    odds_ratio = exp(estimate),
+    low = exp(estimate - 1.96 * std.error),
+    high = exp(estimate + 1.96 * std.error)
+  )
+top_or <- cause_or |> filter(crash_cause == top_cause$crash_cause)
 
-The F-value, 9.712, is by contrast relatively large which reinforces this same idea.
+# One-way ANOVA and Tukey: number of deaths, by cause
+cause_aov <- aov(total_fatalities ~ crash_cause, data = crashes)
+cause_aov_tab <- summary(cause_aov)[[1]]
+cause_F <- cause_aov_tab$`F value`[1]
+cause_F_p <- cause_aov_tab$`Pr(>F)`[1]
+tukey <- as.data.frame(TukeyHSD(cause_aov)$crash_cause)
+n_sig_pairs <- sum(tukey$`p adj` < 0.05)
+cause_means <- crashes |>
+  group_by(crash_cause) |>
+  summarise(mean = mean(total_fatalities), sd = sd(total_fatalities), .groups = "drop")
+top_mean_cause <- cause_means |> slice_max(mean, n = 1)
+sd_ratio <- max(cause_means$sd) / min(cause_means$sd)
 
-Given these, we can conclude that the causes of crashes do play a significant role in determining whether fatalities occur because the differences in proportions of fatalities among different crash causes are, again, statistically significant.
+ggplot(cause, aes(fatal_share, fct_reorder(crash_cause, fatal_share),
+                  fill = crash_cause == top_cause$crash_cause)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = pct(fatal_share)), hjust = -0.15, size = 3.2, colour = "grey30") +
+  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_x_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
+  labs(
+    title = paste0(
+      top_cause$crash_cause, " crashes were the most likely to be fatal (",
+      pct(top_cause$fatal_share), ")"
+    ),
+    subtitle = "Share of crashes with at least one death, by recorded cause",
+    x = NULL, y = NULL, caption = source_caption
+  )
 
-------------------------------------------------------------------------
-
-#### Question 4: How does the region affect the number of fatalities in plane crashes?
-
-```{r q4_region, echo=FALSE}
-#Simple Linear Regression
-
-fatalities_by_region <- aggregate(total_fatalities ~ region, 
-                                  data = plane_crashes, sum)
-
-fatalities_by_region <- fatalities_by_region[order(fatalities_by_region$total_fatalities, 
-                                                   decreasing = TRUE), ]
-
-par(mar = c(9, 5, 4, 1)) 
-
-barplot(fatalities_by_region$total_fatalities,
-        names.arg = fatalities_by_region$region,
-        main = "Total Fatalities by Region", xlab = "region",
-        ylab = "Total Fatalities", las = 2, cex.names = 0.7, ylim = c(0, 50000)) 
-
-linear_model <- lm(total_fatalities ~ region, data = sampled_plane_crashes)
-summary(linear_model)
-
+knitr::kable(
+  cause |>
+    left_join(cause_means, by = "crash_cause") |>
+    left_join(cause_or |> select(crash_cause, odds_ratio, low, high), by = "crash_cause") |>
+    transmute(
+      Cause = crash_cause,
+      Crashes = num(n),
+      `Share fatal` = pct(fatal_share),
+      `Mean deaths` = one_dp(mean),
+      `Odds of a death vs Technical Failure` = if_else(
+        is.na(odds_ratio), "(comparison group)",
+        paste0(v2(odds_ratio), " (", v2(low), " to ", v2(high), ")")
+      )
+    )
+)
 ```
 
-The barplot above illustrates which regions in fact have the highest fatalities.
+This question asks about the *likelihood* of deaths, which is a yes/no outcome, so this version answers it with logistic regression, which models the chance of a yes/no event. Cause is clearly linked to whether anyone dies (likelihood ratio test, p `r fmt_p(cause_lr_p)`). `r top_cause$crash_cause` stands out: `r pct(top_cause$fatal_share)` of these crashes killed someone, and their odds of a death were `r v2(top_or$odds_ratio)` times those of a crash caused by technical failure (`r pct(cause$fatal_share[cause$crash_cause == "Technical Failure"])` fatal).
 
-Moreover, to examine the relationship between region and fatality count we shall construct a linear regression model. Linear regression is used to model the relationship between a dependent variable, in this instance *total_fatalities*, and one or more independent variables, *region*.
+In 2024 I used an ANOVA here, but I ran it on the yes/no fatality indicator. ANOVA compares the averages of a measured quantity, so in this version I use it for what it's built for: the *number* of deaths. Cause makes a clear difference there too (F = `r one_dp(cause_F)`, p `r fmt_p(cause_F_p)`), with `r top_mean_cause$crash_cause |> tolower()` crashes the deadliest on average (`r one_dp(top_mean_cause$mean)` deaths). Tukey's multiple comparisons find that `r n_sig_pairs` of the `r nrow(tukey)` pairs of causes differ significantly. One caution: the spread of deaths varies a lot between causes (the largest standard deviation is `r one_dp(sd_ratio)` times the smallest), which strains ANOVA's equal-variance assumption, so the F-test is best read as approximate.
 
-The low F-statistic value, 1.456, indicates that *region* does not significantly explain a significant proportion of the variance in *total_fatalities*.
+I also changed the chart: the old one showed each cause's share of *all* deaths, which mostly reflected how common each cause is, so it couldn't back up the claim about terrorism. One caveat: the cause is "Unknown" for `r pct(unknown_share)` of crashes.
 
-The model has a very low R-squared value, suggesting that other factors are likely more influential in determining the number of fatalities in plane crashes.
+## Question 4: Does region matter?
 
-------------------------------------------------------------------------
+```{r q4_region}
+region <- share_by(crashes, region)
+region_lm <- lm(total_fatalities ~ region, data = crashes)
+region_lm_sum <- summary(region_lm)
+region_f <- region_lm_sum$fstatistic
+region_p <- pf(region_f[1], region_f[2], region_f[3], lower.tail = FALSE)
+region_r2 <- region_lm_sum$r.squared
 
-### Conclusion
+region_plot <- region |> filter(n >= 100)
+top_region <- region_plot |> slice_max(fatal_share, n = 1)
+low_region <- region_plot |> slice_min(fatal_share, n = 1)
 
-All in all, this analysis sheds insight into the factors influencing plane crash fatalities. Our findings indicate that certain flight types and crash causes significantly impact the severity and likelihood of fatalities, whereas regional differences appear to have a less pronounced effect.
+ggplot(region_plot, aes(fatal_share, fct_reorder(region, fatal_share),
+                        fill = region == top_region$region)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = pct(fatal_share)), hjust = -0.15, size = 3.2, colour = "grey30") +
+  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_x_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
+  labs(
+    title = paste0(
+      "Fatal shares by region sit between ", pct(low_region$fatal_share),
+      " and ", pct(top_region$fatal_share), ", a narrower spread than by cause"
+    ),
+    subtitle = "Share of crashes with at least one death, regions with 100 or more crashes",
+    x = NULL, y = NULL, caption = source_caption
+  )
+```
 
-To further enhance the robustness of our conclusions, I would advise increasing the sample size to capture a broader range of incidents and reduce the impact of random variations.
+I kept the linear regression from 2024, with deaths per crash as the outcome and region as the predictor, and ran it on the full data. Region comes out as statistically significant (F = `r one_dp(region_f[1])`, p `r fmt_p(region_p)`), but that's mainly because the dataset is so large. It explains just `r pct(region_r2, 0.1)` of the variation in deaths per crash (R²), which agrees with the 2024 finding that region tells us very little.
 
-Additionally, sifting for outliers might highlight unique circumstances that warrant separate investigation and may even currently be skewing the overall results.
+```{r q4_residuals, fig.height = 4}
+ggplot(tibble(resid = resid(region_lm)), aes(sample = resid)) +
+  geom_qq(colour = grey, size = 0.6, alpha = 0.6) +
+  geom_qq_line(colour = accent, linewidth = 0.8) +
+  labs(
+    title = "The residuals are far from normal: a few very deadly crashes sit well off the line",
+    subtitle = "Normal Q-Q plot of residuals from the region regression",
+    x = "Expected under a normal distribution", y = "Residual (deaths)",
+    caption = source_caption
+  )
+```
 
-Future studies could always consider incorporating a wider array of variables to develop a more comprehensive understanding of the factors that contribute to plane crash outcomes and ultimately better predict and mitigate the risks associated with aviation incidents.
+The residual plot shows the regression's limits. If its assumptions held, the points would follow the red line. Instead, a small number of crashes with hundreds of deaths sit far above it. So I'd trust the regression's broad message (region explains little) more than its exact coefficients. Comparing the share of fatal crashes by region, as in the chart above, avoids the problem. `r top_region$region` has the highest share (`r pct(top_region$fatal_share)`) and `r low_region$region` the lowest (`r pct(low_region$fatal_share)`). Antarctica, with `r region$n[region$region == "Antarctica"]` crashes, is left off the chart.
+
+## New: phase of flight
+
+```{r flight_phase}
+phase <- share_by(crashes, flight_phase) |> filter(flight_phase != "Unknown")
+top_phase <- phase |> slice_max(fatal_share, n = 1)
+landing <- phase |> filter(flight_phase == "Landing (descent or approach)")
+
+ggplot(phase, aes(fatal_share, fct_reorder(flight_phase, fatal_share),
+                  fill = flight_phase == top_phase$flight_phase)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = paste0(pct(fatal_share), "  (", num(n), " crashes)")),
+            hjust = -0.08, size = 3.2, colour = "grey30") +
+  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_x_continuous(labels = scales::percent, limits = c(0, 1.15),
+                     breaks = seq(0, 1, 0.25), expand = c(0, 0)) +
+  labs(
+    title = paste0(
+      "Crashes mid-flight were the deadliest: ", pct(top_phase$fatal_share), " were fatal"
+    ),
+    subtitle = "Share of crashes with at least one death, by phase of flight",
+    x = NULL, y = NULL, caption = source_caption
+  )
+```
+
+The 2024 version dropped this column. Crashes in the air, away from the runway, were fatal `r pct(top_phase$fatal_share)` of the time, compared with `r pct(landing$fatal_share)` for crashes during landing, which are more common but often survivable. Crashes on the ground, while taxiing or parked, were fatal much less often.
+
+To compare factors on an equal footing, I fitted a logistic regression with each factor on its own and measured how well it separates fatal from survivable crashes using ROC AUC (0.5 is a coin toss, 1 is perfect). Phase of flight comes out `r phase_rank_text`.
+
+```{r single_factor_auc}
+knitr::kable(
+  single_auc |>
+    transmute(Factor = factor, `ROC AUC on its own` = v2(auc))
+)
+```
+
+## New: humanitarian flights
+
+```{r humanitarian}
+hum <- crashes |>
+  mutate(group = if_else(flight_type == "Humanitarian", "Humanitarian", "All other flights"))
+
+hum_summary <- hum |>
+  group_by(group) |>
+  summarise(
+    n = n(),
+    share = mean(fatal),
+    fatal_crashes = sum(fatal),
+    median_deaths = median(total_fatalities),
+    median_on_board = median(total_on_board),
+    .groups = "drop"
+  )
+h <- hum_summary |> filter(group == "Humanitarian")
+o <- hum_summary |> filter(group != "Humanitarian")
+hum_test <- prop.test(c(h$fatal_crashes, o$fatal_crashes), c(h$n, o$n), correct = FALSE)
+hum_verdict <- if (hum_test$p.value >= 0.05) {
+  "so when humanitarian flights crash, they are about as likely as other flights to end in deaths"
+} else if (h$share < o$share) {
+  "so humanitarian crashes were somewhat less likely to be fatal than other crashes"
+} else {
+  "so humanitarian crashes were somewhat more likely to be fatal than other crashes"
+}
+
+hum_only <- crashes |> filter(flight_type == "Humanitarian")
+hum_cause <- hum_only |> count(crash_cause, sort = TRUE) |> mutate(share = n / sum(n))
+hum_decade <- hum_only |> count(decade)
+hum_peak <- hum_decade |> slice_max(n, n = 1)
+hum_ops <- hum_only |> count(operator, sort = TRUE) |> slice_head(n = 5)
+
+ggplot(hum_decade, aes(decade, n, fill = decade == hum_peak$decade)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = n), vjust = -0.4, size = 3.2, colour = "grey30") +
+  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_y_continuous(limits = c(0, max(hum_decade$n) * 1.12), expand = c(0, 0)) +
+  labs(
+    title = "Humanitarian crashes only became common from the 1970s",
+    subtitle = "Number of crashes on humanitarian flights, by decade (2020s run to mid-2022)",
+    x = NULL, y = NULL, caption = source_caption
+  )
+```
+
+Humanitarian data is the field I'm moving into, so I wanted to see how these flights compare. The dataset doesn't define "Humanitarian", and its operators suggest a broad mix of aid, rescue, medical and firefighting work. The operators that appear most often are `r paste(hum_ops$operator[1:3], collapse = "; ")`. Sécurité civile is France's civil-protection service, whose aircraft largely fight forest fires.
+
+There are `r num(h$n)` humanitarian crashes. They involve small aircraft (a median of `r people(h$median_on_board)` on board, against `r people(o$median_on_board)` for other flights). `r pct(h$share)` were fatal, compared with `r pct(o$share)` for everything else (p `r fmt_p(hum_test$p.value)`), `r hum_verdict`. The most common recorded cause was `r tolower(hum_cause$crash_cause[1])` (`r pct(hum_cause$share[1])`). The rise from the 1970s probably reflects growth in this kind of flying, but without data on how many such flights took place, that can't be confirmed here.
+
+## Predicting whether a crash will be fatal
+
+The four questions look at one factor at a time. The model asks how well all of them *together* can tell a fatal crash from a survivable one. This is a description of patterns in historical crashes, not a tool that could warn of a crash in advance: the cause in particular is often only known after an investigation.
+
+**Set-up:**
+
+- The outcome is whether at least one person died.
+- The predictors are flight type, phase of flight, region, recorded cause, year, and the number of people on board (log-transformed).
+- Anything that directly encodes the outcome (deaths and survivors) is left out.
+- I held back 25% of crashes as a test set and compared two models using 5-fold cross-validation on the rest:
+  - a **logistic regression**, the classification method taught in CS555, with flexible (spline) terms for year and aircraft size;
+  - a **random forest**, which can pick up interactions between factors on its own.
+
+```{r model_fit}
+model_data <- crashes |>
+  transmute(
+    fatal = factor(if_else(fatal, "yes", "no"), levels = c("yes", "no")),
+    flight_type = fct_relevel(flight_type, "Commercial"),
+    flight_phase = fct_relevel(flight_phase, "Landing (descent or approach)"),
+    region = fct_relevel(region, "Europe"),
+    crash_cause = fct_relevel(crash_cause, "Technical Failure"),
+    year,
+    log_on_board = log1p(total_on_board)
+  )
+
+split <- initial_split(model_data, prop = 0.75, strata = fatal)
+train <- training(split)
+test <- testing(split)
+folds <- vfold_cv(train, v = 5, strata = fatal)
+
+# Rare categories (under 1% of crashes) are grouped as "other"
+base_rec <- recipe(fatal ~ ., data = train) |>
+  step_other(all_nominal_predictors(), threshold = 0.01)
+
+glm_rec <- base_rec |>
+  step_dummy(all_nominal_predictors()) |>
+  step_ns(year, log_on_board, deg_free = 4)
+
+glm_wf <- workflow(glm_rec, logistic_reg() |> set_engine("glm"))
+rf_wf <- workflow(
+  base_rec,
+  rand_forest(trees = 500, min_n = 10) |>
+    set_engine("ranger", importance = "permutation") |>
+    set_mode("classification")
+)
+
+model_metrics <- metric_set(roc_auc, accuracy)
+
+cv_results <- bind_rows(
+  collect_metrics(fit_resamples(glm_wf, folds, metrics = model_metrics)) |>
+    mutate(model = "Logistic regression"),
+  collect_metrics(fit_resamples(rf_wf, folds, metrics = model_metrics)) |>
+    mutate(model = "Random forest")
+)
+
+glm_final <- last_fit(glm_wf, split, metrics = model_metrics)
+rf_final <- last_fit(rf_wf, split, metrics = model_metrics)
+
+test_results <- bind_rows(
+  collect_metrics(glm_final) |> mutate(model = "Logistic regression"),
+  collect_metrics(rf_final) |> mutate(model = "Random forest")
+)
+
+baseline_acc <- mean(test$fatal == "yes")
+auc <- function(m) test_results$.estimate[test_results$model == m & test_results$.metric == "roc_auc"]
+acc <- function(m) test_results$.estimate[test_results$model == m & test_results$.metric == "accuracy"]
+best_model <- if (auc("Random forest") > auc("Logistic regression")) "Random forest" else "Logistic regression"
+other_model <- setdiff(c("Logistic regression", "Random forest"), best_model)
+
+knitr::kable(
+  cv_results |>
+    select(model, .metric, mean) |>
+    pivot_wider(names_from = .metric, values_from = mean) |>
+    left_join(
+      test_results |>
+        select(model, .metric, .estimate) |>
+        pivot_wider(names_from = .metric, values_from = .estimate),
+      by = "model", suffix = c("_cv", "_test")
+    ) |>
+    transmute(
+      Model = model,
+      `ROC AUC (cross-validation)` = round(roc_auc_cv, 3),
+      `ROC AUC (test set)` = round(roc_auc_test, 3),
+      `Accuracy (test set)` = pct(accuracy_test, 0.1)
+    )
+)
+```
+
+```{r model_roc, fig.width = 7, fig.height = 7}
+roc_data <- bind_rows(
+  collect_predictions(glm_final) |> mutate(model = "Logistic regression"),
+  collect_predictions(rf_final) |> mutate(model = "Random forest")
+) |>
+  group_by(model) |>
+  roc_curve(fatal, .pred_yes)
+
+ggplot(roc_data, aes(1 - specificity, sensitivity, colour = model == best_model)) +
+  geom_abline(linetype = "dashed", colour = grey) +
+  geom_path(aes(group = model), linewidth = 0.9) +
+  annotate("text", x = 0.62, y = 0.3, label = best_model, colour = accent, hjust = 0, size = 3.5) +
+  annotate("text", x = 0.62, y = 0.22, label = other_model, colour = grey, hjust = 0, size = 3.5) +
+  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_x_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
+  coord_equal() +
+  labs(
+    title = paste0("The ", tolower(best_model), " separates fatal crashes best (AUC ",
+                   round(auc(best_model), 2), ")"),
+    subtitle = "ROC curves on the held-out test set; the dashed line is random guessing",
+    x = "Survivable crashes wrongly flagged as fatal",
+    y = "Fatal crashes correctly flagged",
+    caption = "Source: Kaggle plane crashes dataset, 1918 to June 2022."
+  )
+```
+
+On crashes the models had never seen, the `r tolower(best_model)` reached a ROC AUC of `r round(auc(best_model), 2)`, against `r round(auc(other_model), 2)` for the `r tolower(other_model)`. AUC is the chance that the model rates a randomly chosen fatal crash as riskier than a randomly chosen survivable one: 0.5 is a coin toss, 1 is perfect. Its accuracy was `r pct(acc(best_model), 0.1)`. Simply guessing "fatal" every time would score `r pct(baseline_acc, 0.1)`, so the model adds real but limited information. Much of what decides whether people survive a crash (speed, terrain, fire, rescue) isn't in the data.
+
+```{r model_importance, fig.height = 3.5}
+importance <- extract_fit_engine(rf_final)$variable.importance
+importance <- tibble(variable = names(importance), importance = importance) |>
+  mutate(
+    variable = recode(
+      variable,
+      flight_type = "Flight type", flight_phase = "Phase of flight",
+      region = "Region", crash_cause = "Cause", year = "Year",
+      log_on_board = "People on board"
+    ),
+    importance = importance / max(importance)
+  )
+top_var <- importance |> slice_max(importance, n = 1)
+
+ggplot(importance, aes(importance, fct_reorder(variable, importance),
+                       fill = variable == top_var$variable)) +
+  geom_col(width = 0.7) +
+  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_x_continuous(limits = c(0, 1.05), expand = c(0, 0), breaks = NULL) +
+  labs(
+    title = paste0(top_var$variable, " carries the most weight in the random forest"),
+    subtitle = "Permutation importance: how much accuracy drops when a variable is shuffled (top = 1)",
+    x = NULL, y = NULL, caption = source_caption
+  )
+```
+
+`r top_var$variable` matters most to the random forest. Permutation importance measures how much the model gets worse when one variable is shuffled at random, breaking its link with the outcome. The others, in order, are `r paste(tolower(importance$variable[order(-importance$importance)][-1]), collapse = ", ")`.
+
+```{r model_odds}
+odds <- extract_fit_parsnip(glm_final) |>
+  tidy() |>
+  # glm models the second factor level ("no"), so flip the sign to get odds of a fatal crash
+  mutate(estimate = -estimate) |>
+  filter(term != "(Intercept)", !grepl("_ns_", term), !grepl("_other$", term)) |>
+  mutate(
+    variable = case_when(
+      startsWith(term, "flight_type_") ~ "Flight type (vs Commercial)",
+      startsWith(term, "flight_phase_") ~ "Phase (vs Landing)",
+      startsWith(term, "region_") ~ "Region (vs Europe)",
+      startsWith(term, "crash_cause_") ~ "Cause (vs Technical Failure)"
+    ),
+    level = gsub("\\.+", " ", sub("^(flight_type|flight_phase|region|crash_cause)_", "", term)),
+    odds_ratio = exp(estimate),
+    low = exp(estimate - 1.96 * std.error),
+    high = exp(estimate + 1.96 * std.error)
+  ) |>
+  filter(p.value < 0.05) |>
+  arrange(desc(abs(estimate))) |>
+  slice_head(n = 8)
+
+knitr::kable(
+  odds |>
+    transmute(
+      Factor = variable, Level = trimws(level),
+      `Odds ratio` = round(odds_ratio, 2),
+      `95% CI` = paste0(sprintf("%.2f", low), " to ", sprintf("%.2f", high))
+    )
+)
+```
+
+The logistic regression shows the direction of each effect while holding the others constant. The table lists the eight strongest significant effects. An odds ratio above 1 means higher odds of a fatal crash than the comparison group in brackets, and below 1 means lower odds. These are associations in historical records, not causes.
+
+## What I'd take from this
+
+- **Phase of flight matters most.** Crashes mid-flight were fatal `r pct(top_phase$fatal_share)` of the time, against `r pct(landing$fatal_share)` on landing. On its own it predicts a fatal crash better than any other factor (AUC `r v2(auc_of("Phase of flight"))`).
+- **Cause matters too.** `r top_cause$crash_cause` was the deadliest recorded cause (`r pct(top_cause$fatal_share)` fatal).
+- **Region adds little.** On its own it barely beats a coin toss at predicting a fatal crash (AUC `r v2(auc_of("Region"))`), and it explains `r pct(region_r2, 0.1)` of the variation in deaths.
+- **Commercial crashes are the bigger ones.** They kill more people on average (`r one_dp(mean_c)` vs `r one_dp(mean_o)` for Operational) and are only slightly more likely to be fatal (`r pct(share_c)` vs `r pct(share_o)`), which corrects my 2024 conclusion of "no difference".
+- **Fewer crashes are fatal now.** The share fell from `r pct(peak$fatal_share)` in the `r peak$decade` to `r pct(d2010$fatal_share)` in the 2010s.
+- **The model helps, with limits.** Together these factors predict a fatal crash with an AUC of `r round(auc(best_model), 2)`. That's useful, but far from certain.
+
+## Limitations
+
+- **Only crashes are recorded.** With no data on flights flown, these are patterns among crashes, not risks of flying.
+- **Some values are missing or uncertain.** `r num(n_zero_board)` crashes had no record of how many people were on board and were excluded. The cause is unknown for `r pct(unknown_share)` of crashes.
+- **Record-keeping has changed over a century.** It's likely that small, non-fatal incidents from early decades are under-recorded, which would push early fatal shares up.
+- **Categories such as "Humanitarian" aren't defined in the source.**
+
+## What changed since the 2024 version
+
+- **Data:** restored the dataset (it had been accidentally emptied on GitHub) and used all of it instead of a random 1,000-crash sample. Excluded crashes where the number on board wasn't recorded.
+- **Question 1:** kept the t-test, ran it on the full data, explained why it holds for skewed counts (the central limit theorem), and added medians to describe a typical crash.
+- **Question 2:** corrected the proportion test. It was one-sided in the wrong direction, which produced p = 1 and a wrong "no difference" conclusion.
+- **Question 3:** answered the likelihood question with logistic regression, and moved the ANOVA (plus Tukey's multiple comparisons) to the number of deaths, which is what ANOVA is built for. Charted fatal *rates* rather than shares of all deaths.
+- **Question 4:** kept the linear regression, ran it on the full data, checked its residuals, and added fatal shares by region.
+- **New sections:** time trend, phase of flight, humanitarian flights, and a predictive model.
+
+<details>
+<summary>R session information</summary>
+
+```{r session_info, echo = TRUE}
+sessionInfo()
+```
+
+</details>

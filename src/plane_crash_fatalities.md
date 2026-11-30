@@ -1,307 +1,367 @@
-Plane Crash Fatalities
+What makes a plane crash deadly?
 ================
-2024-08-14
+Raeesa Dhoda
+First written August 2024 for CS555 Foundations of Machine Learning
+(Boston University); revised November 2026
 
-# Plane Crash Fatalities
+## Why this question
 
-**Author:** Raeesa Dhoda
+Flying has never been safer, but crashes still happen, and some are far
+deadlier than others. This project asks what separates a crash that
+everyone walks away from and one that kills. It started as my final
+project for CS555 at Boston University in 2024, where I answered four
+questions with classical tests. Revisiting it in 2026, I fixed several
+mistakes in that version, used the full dataset, and added the step the
+module title promised: a model that predicts whether a crash will be
+fatal.
 
-### Introduction
+The data covers aircraft accidents worldwide from 1918 to mid-2022, one
+row per crash, with the operator, type of flight, phase of flight,
+region, number of people on board, deaths and the recorded cause
+([Kaggle](https://www.kaggle.com/code/abeperez/exploring-trends-on-passenger-airline-crashes)).
 
-Despite significant advancements in both technology and safety
-protocols, plane crashes still pose a grave threat. Understanding the
-factors that contribute to plane crash fatalities could inform
-preventive measures in the aviation industry.
+One thing to keep in mind throughout: the data only contains crashes.
+With no record of how many flights took place, nothing here says how
+risky it is to fly. It describes what tends to happen *once a crash has
+occurred*.
 
-This project explores a dataset
-(<https://www.kaggle.com/code/abeperez/exploring-trends-on-passenger-airline-crashes>)
-containing a record of every aircraft mishap between the years of 1918
-and 2022, some of which culminated in fatalities and others of which did
-not.
+## Preparing the data
 
-It delineates every flight record that suffered a crash in that
-interval, and the following information pertinent to each record:
+The raw file has 28,508 crashes. I removed 600 with no country or
+region, or with the region recorded only as “World”.
 
-- Airline operator
-- Region in which the accident took place
-- Number of passengers aboard
-- Consequential fatalities
-- Reason for the calamity
+I then removed a further 3,539 crashes that list **zero people on
+board**. This was the most important fix. Some of these crashes still
+record deaths (an RAF crash in 1944 lists 13 crew killed and nobody on
+board), and survivors are calculated as people on board minus deaths, so
+they come out negative. A zero here means “not recorded”, not “empty
+aircraft”. Because only 2% of those rows record any deaths, leaving them
+in made crashes look far less deadly than they were, and it quietly
+skewed every result in the 2024 version.
 
-The objective of this research is to assess the relationship between
-various factors, such as *region*, *flight_type* or *crash_cause*, and
-the number of fatalities in plane crashes. By answering the following
-research questions, we aim to uncover patterns or associations that
-could potentially guide improvements in aviation safety standards:
+That leaves **24,369 crashes**, up to 3 June 2022. In 66% of them at
+least one person died, and in 46% nobody on board survived.
 
-1.  Is there a significant difference in the number of fatalities
-    between any two flight types (let us examine the most frequent two)?
+## Has it changed over time?
 
-2.  Is there a significant difference in the proportion of flights that
-    result in fatalities between the aforementioned flight types?
+![](../figures/time_trend-1.png)<!-- -->
 
-3.  Does the cause of the crash significantly affect the likelihood of
-    fatalities?
+The 1940s stand out, which fits a decade dominated by wartime military
+flying. Since the 1980s the share of crashes that kill someone has
+fallen steadily. The 1910s and 2020s have few crashes (64 and 252), and
+the 2020s only run to mid-2022, so I wouldn’t read much into either end.
 
-4.  How does the region affect the number of fatalities in plane
-    crashes?
-
-------------------------------------------------------------------------
-
-``` r
-plane_crashes <- read.csv(here("data", "plane_crashes_database.csv"), fileEncoding = "UTF-8-BOM")
-plane_crashes <- data.frame(plane_crashes)
-plane_crashes$year <- substr(plane_crashes$date, 1, 4)
-plane_crashes$date <- NULL
-plane_crashes$flight_phase <- NULL
-columns <- c("operator", "flight_type", "country", "region", "total_on_board",
-             "crew_on_board", "crew_fatalities", "passengers_on_board",
-             "passenger_fatalities", "total_fatalities", "total_survivors", 
-             "crash_cause", "year")
-plane_crashes <- na.omit(plane_crashes[columns])
-plane_crashes$has_fatalities <- ifelse(plane_crashes$total_fatalities > 0, 1, 0)
-plane_crashes <- plane_crashes[plane_crashes$region != "World", ]
-
-head(plane_crashes)
-```
-
-    ##                                   operator flight_type      country region
-    ## 1                           Japan Airlines  Commercial        Japan   Asia
-    ## 2 Turkish Airlines - THY Türk Hava Yollari  Commercial       France Europe
-    ## 3         Pan American World Airways - PAA  Commercial        Spain Europe
-    ## 5          Saudi Arabian Airlines - SAUDIA  Commercial        India   Asia
-    ## 6          Saudi Arabian Airlines - SAUDIA  Commercial Saudi Arabia   Asia
-    ## 7          Malaysian Airlines System - MAS  Commercial      Ukraine Europe
-    ##   total_on_board crew_on_board crew_fatalities passengers_on_board passenger_fatalities
-    ## 1            524            15              14                 509                  506
-    ## 2            346            12              12                 334                  334
-    ## 3            396            16               9                 380                  326
-    ## 5            312            23              23                 289                  289
-    ## 6            301            14              14                 287                  287
-    ## 7            298            15              15                 283                  283
-    ##   total_fatalities total_survivors       crash_cause year has_fatalities
-    ## 1              520               4      Human Factor 1985              1
-    ## 2              346               0 Technical Failure 1974              1
-    ## 3              335              61      Human Factor 1977              1
-    ## 5              312               0      Human Factor 1996              1
-    ## 6              301               0             Other 1980              1
-    ## 7              298               0         Terrorism 2014              1
-
-``` r
-set.seed(3286)
-
-sampled_plane_crashes <- plane_crashes[sample(nrow(plane_crashes), 1000), ]
-```
-
-I have created an additional binary parameter, *has_fatalities*, to
-indicate whether a flight was casualty-free in spite of its crash or
-whether at least one fatality occurred as a consequence. 0 indicates no
-fatalities, and 1 is indicative of at least one.
-
-To preprocess the data for analysis as it were, I have removed null
-values and thereby avoided potential biases or inaccuracies.
-
-We also take a random sample of 1000 records to lessen the computational
-load and make our large data set more manageable for the following
-analyses, all whilst maintaining robustness.
-
-------------------------------------------------------------------------
-
-#### Question 1: Is there a significant difference in the number of fatalities between the two most frequent flight types?
-
-    ## 
-    ## Operational  Commercial 
-    ##        7985        7785
-
-    ## 
-    ##  Welch Two Sample t-test
-    ## 
-    ## data:  flight_type1 and flight_type2
-    ## t = 5.4832, df = 277.36, p-value = 9.4e-08
-    ## alternative hypothesis: true difference in means is not equal to 0
-    ## 95 percent confidence interval:
-    ##   6.251067 13.253552
-    ## sample estimates:
-    ## mean of x mean of y 
-    ## 11.556364  1.804054
+## Question 1: Do Commercial and Operational crashes kill different numbers of people?
 
 ![](../figures/q1_flight_type_fatalities-1.png)<!-- -->
 
-I want to evaluate the difference in the number of fatalities between
-the two most frequent flight types, namely Commercial and Operational
-flights.
+Commercial and Operational are the two most common types of flight in
+the data, so they were the natural pair to compare, and a two-sample
+t-test is still the right tool. Deaths per crash are very lopsided: most
+crashes kill a handful of people and a few kill hundreds. That made me
+doubt the t-test at first, but with 6,427 Commercial and 7,647
+Operational crashes, the central limit theorem means each group’s
+average is close to normally distributed, which is what the test relies
+on.
 
-We use the t-test generally to determine whether there are significant
-differences between the means of two independent groups. In this case,
-it allows us to compare the average number of fatalities in both types
-of flights.
+What the skew does change is how to describe the result. A few disasters
+pull the averages up, so I also report medians, which describe a typical
+crash.
 
-With both a t-statistic of the above magnitude as well as the associated
-p-value of 9.4e-08, we can infer that there is indeed a highly
-statistically significant difference between the two, with Commercial
-flights having a greatly higher average number of fatalities.
+Commercial crashes killed 13.6 people on average, against 2.1 for
+Operational crashes. That’s a difference of between 10.8 and 12.2 deaths
+per crash with 95% confidence (Welch t-test, p \< 0.001). The medians
+point the same way: 3 people for a typical Commercial crash and 1 person
+for an Operational one. The 2024 conclusion holds, now on the full data
+rather than a 1,000-crash sample. When Commercial flights crash, more
+people die, which makes sense given they carry more people.
 
-The low p-value also suggests that the observed difference is not due to
-random chance.
+## Question 2: Are Commercial crashes more likely to kill anyone at all?
 
-The confidence interval, 6.25 to 13.25, for the true difference in means
-does not include zero, reinforcing our conclusion that there is a higher
-risk or severity associated with Commercial flight crashes.
+| Flight type | Crashes | Crashes with a death | Share fatal |
+|:------------|:--------|:---------------------|:------------|
+| Commercial  | 6,427   | 4,029                | 62.7%       |
+| Operational | 7,647   | 4,617                | 60.4%       |
 
-The boxplot corroborates the t-test even by exhibiting a greater
-variability in the count of fatalities for Commercial flights
-comparatively. However, the presence of outliers does serve to highlight
-extreme cases that might influence the overall mean.
+The 2024 version concluded there was no difference here, with p = 1.
+That p-value was a warning sign I missed. The test was set up to check
+only whether Commercial crashes were *more* likely to be fatal, and with
+the zero-on-board rows included, the data pointed the other way, so the
+test could only ever say no.
 
-------------------------------------------------------------------------
+Running it properly (two-sided, on the cleaned data), 62.7% of
+Commercial crashes and 60.4% of Operational crashes killed at least one
+person. Commercial crashes were more likely to be fatal (p = 0.005),
+though the gap is modest: between 0.7 and 3.9 percentage points with 95%
+confidence. Put together with Question 1, Commercial crashes are only
+slightly more likely to kill someone, but they kill more people when
+they do.
 
-#### Question 2: Is there a significant difference in the proportion of flights that result in fatalities between Commercial and Operational flights?
+## Question 3: Does the cause of a crash affect whether anyone dies?
 
-    ## 
-    ##  2-sample test for equality of proportions without continuity correction
-    ## 
-    ## data:  c(count_fatalities_ft1, count_fatalities_ft2) out of c(total_flights_ft1, total_flights_ft2)
-    ## X-squared = 57.588, df = 1, p-value = 1
-    ## alternative hypothesis: greater
-    ## 95 percent confidence interval:
-    ##  -0.07315241  1.00000000
-    ## sample estimates:
-    ##    prop 1    prop 2 
-    ## 0.5189467 0.5790858
+![](../figures/q3_crash_cause-1.png)<!-- -->
 
-Above, we understood the difference in fatality count between Commercial
-and Operational flights. However, in order to make a well-rounded
-conclusion we should compare the relative proportions of either flight
-types with fatalities.
+| Cause | Crashes | Share fatal | Mean deaths | Odds of a death vs Technical Failure |
+|:---|:---|:---|:---|:---|
+| Terrorism | 1,148 | 85% | 10.1 | 5.64 (4.75 to 6.68) |
+| Weather | 1,431 | 73% | 7.3 | 2.64 (2.32 to 3.00) |
+| Human Factor | 9,520 | 70% | 7.5 | 2.35 (2.20 to 2.52) |
+| Unknown | 6,335 | 68% | 4.0 | 2.15 (1.99 to 2.32) |
+| Other | 543 | 51% | 6.7 | 1.06 (0.89 to 1.26) |
+| Technical Failure | 5,392 | 50% | 5.1 | (comparison group) |
 
-Let our null hypothesis be that there is no difference in proportions
-between Commercial and Operational flights and our alternative
-hypothesis be that the proportion of fatal flights does differ between
-either flight type.
+This question asks about the *likelihood* of deaths, which is a yes/no
+outcome, so this version answers it with logistic regression, which
+models the chance of a yes/no event. Cause is clearly linked to whether
+anyone dies (likelihood ratio test, p \< 0.001). Terrorism stands out:
+85% of these crashes killed someone, and their odds of a death were 5.64
+times those of a crash caused by technical failure (50% fatal).
 
-Generally, a proportion test would be used to compare two proportions.
-Here it serves to assess the relative risk of fatalities in the two
-flight types.
+In 2024 I used an ANOVA here, but I ran it on the yes/no fatality
+indicator. ANOVA compares the averages of a measured quantity, so in
+this version I use it for what it’s built for: the *number* of deaths.
+Cause makes a clear difference there too (F = 49.1, p \< 0.001), with
+terrorism crashes the deadliest on average (10.1 deaths). Tukey’s
+multiple comparisons find that 11 of the 15 pairs of causes differ
+significantly. One caution: the spread of deaths varies a lot between
+causes (the largest standard deviation is 2.8 times the smallest), which
+strains ANOVA’s equal-variance assumption, so the F-test is best read as
+approximate.
 
-From the proportion test conducted above, the p-value of 1 indicates
-that there is no statistically significant difference between the
-proportions of fatalities in either flight type, even in spite of
-observed proportions. We therefore cannot reject the null hypothesis.
+I also changed the chart: the old one showed each cause’s share of *all*
+deaths, which mostly reflected how common each cause is, so it couldn’t
+back up the claim about terrorism. One caveat: the cause is “Unknown”
+for 26% of crashes.
 
-The confidence interval is consistent with this, in that it includes 0
-and also ranges from negative to positive values.
-
-Ultimately, there is no significant evidence to support the claim that
-the proportion of fatalities is greater in one flight type compared to
-the other. So whilst the severity of fatalities might differ as we
-discovered previously, the likelihood of a crash resulting in fatalities
-is similar across both flight types.
-
-------------------------------------------------------------------------
-
-#### Question 3: Does the cause of the crash significantly affect the likelihood of fatalities?
-
-![](../figures/q3_crash_cause-1.png)<!-- -->![](../figures/q3_crash_cause-2.png)<!-- -->
-
-    ##              Df Sum Sq Mean Sq F value   Pr(>F)    
-    ## crash_cause   5   11.3  2.2599   9.712 4.53e-09 ***
-    ## Residuals   994  231.3  0.2327                     
-    ## ---
-    ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
-
-The bar plot provides a clear visualisation of which crash causes are
-most deadly.
-
-The mosaic plot similarly reveals to us how certain crash causes are
-more likely associated with fatalities.
-
-Notice that although almost half of all occurrences can be attributed to
-human error, the cause with the highest fatality rate is not that but
-rather terrorism.
-
-To determine whether the cause of the crash significantly affects the
-occurrence of fatalities we perform the ANOVA test which typically
-compares the means of three or more groups to determine whether at least
-one differs significantly.
-
-The very small p-value indicates that the effect that the crash cause
-has on the likelihood of fatalities is decidedly statistically
-significant.
-
-The F-value, 9.712, is by contrast relatively large which reinforces
-this same idea.
-
-Given these, we can conclude that the causes of crashes do play a
-significant role in determining whether fatalities occur because the
-differences in proportions of fatalities among different crash causes
-are, again, statistically significant.
-
-------------------------------------------------------------------------
-
-#### Question 4: How does the region affect the number of fatalities in plane crashes?
+## Question 4: Does region matter?
 
 ![](../figures/q4_region-1.png)<!-- -->
 
+I kept the linear regression from 2024, with deaths per crash as the
+outcome and region as the predictor, and ran it on the full data. Region
+comes out as statistically significant (F = 80.1, p \< 0.001), but
+that’s mainly because the dataset is so large. It explains just 2.2% of
+the variation in deaths per crash (R²), which agrees with the 2024
+finding that region tells us very little.
+
+![](../figures/q4_residuals-1.png)<!-- -->
+
+The residual plot shows the regression’s limits. If its assumptions
+held, the points would follow the red line. Instead, a small number of
+crashes with hundreds of deaths sit far above it. So I’d trust the
+regression’s broad message (region explains little) more than its exact
+coefficients. Comparing the share of fatal crashes by region, as in the
+chart above, avoids the problem. Asia has the highest share (71%) and
+Africa the lowest (58%). Antarctica, with 31 crashes, is left off the
+chart.
+
+## New: phase of flight
+
+![](../figures/flight_phase-1.png)<!-- -->
+
+The 2024 version dropped this column. Crashes in the air, away from the
+runway, were fatal 78% of the time, compared with 54% for crashes during
+landing, which are more common but often survivable. Crashes on the
+ground, while taxiing or parked, were fatal much less often.
+
+To compare factors on an equal footing, I fitted a logistic regression
+with each factor on its own and measured how well it separates fatal
+from survivable crashes using ROC AUC (0.5 is a coin toss, 1 is
+perfect). Phase of flight comes out ahead of every other factor.
+
+| Factor          | ROC AUC on its own |
+|:----------------|:-------------------|
+| Phase of flight | 0.63               |
+| Cause           | 0.60               |
+| Flight type     | 0.57               |
+| Region          | 0.54               |
+
+## New: humanitarian flights
+
+![](../figures/humanitarian-1.png)<!-- -->
+
+Humanitarian data is the field I’m moving into, so I wanted to see how
+these flights compare. The dataset doesn’t define “Humanitarian”, and
+its operators suggest a broad mix of aid, rescue, medical and
+firefighting work. The operators that appear most often are Private
+American; Sécurité civile française; Private Mexican. Sécurité civile is
+France’s civil-protection service, whose aircraft largely fight forest
+fires.
+
+There are 835 humanitarian crashes. They involve small aircraft (a
+median of 3 people on board, against 5 people for other flights). 64%
+were fatal, compared with 66% for everything else (p = 0.3), so when
+humanitarian flights crash, they are about as likely as other flights to
+end in deaths. The most common recorded cause was human factor (49%).
+The rise from the 1970s probably reflects growth in this kind of flying,
+but without data on how many such flights took place, that can’t be
+confirmed here.
+
+## Predicting whether a crash will be fatal
+
+The four questions look at one factor at a time. The model asks how well
+all of them *together* can tell a fatal crash from a survivable one.
+This is a description of patterns in historical crashes, not a tool that
+could warn of a crash in advance: the cause in particular is often only
+known after an investigation.
+
+**Set-up:**
+
+- The outcome is whether at least one person died.
+- The predictors are flight type, phase of flight, region, recorded
+  cause, year, and the number of people on board (log-transformed).
+- Anything that directly encodes the outcome (deaths and survivors) is
+  left out.
+- I held back 25% of crashes as a test set and compared two models using
+  5-fold cross-validation on the rest:
+  - a **logistic regression**, the classification method taught in
+    CS555, with flexible (spline) terms for year and aircraft size;
+  - a **random forest**, which can pick up interactions between factors
+    on its own.
+
+| Model | ROC AUC (cross-validation) | ROC AUC (test set) | Accuracy (test set) |
+|:---|---:|---:|:---|
+| Logistic regression | 0.722 | 0.730 | 69.8% |
+| Random forest | 0.741 | 0.758 | 71.3% |
+
+![](../figures/model_roc-1.png)<!-- -->
+
+On crashes the models had never seen, the random forest reached a ROC
+AUC of 0.76, against 0.73 for the logistic regression. AUC is the chance
+that the model rates a randomly chosen fatal crash as riskier than a
+randomly chosen survivable one: 0.5 is a coin toss, 1 is perfect. Its
+accuracy was 71.3%. Simply guessing “fatal” every time would score
+65.6%, so the model adds real but limited information. Much of what
+decides whether people survive a crash (speed, terrain, fire, rescue)
+isn’t in the data.
+
+![](../figures/model_importance-1.png)<!-- -->
+
+Phase of flight matters most to the random forest. Permutation
+importance measures how much the model gets worse when one variable is
+shuffled at random, breaking its link with the outcome. The others, in
+order, are people on board, cause, year, flight type, region.
+
+| Factor                       | Level                | Odds ratio | 95% CI       |
+|:-----------------------------|:---------------------|-----------:|:-------------|
+| Phase (vs Landing)           | Flight               |       3.41 | 3.14 to 3.71 |
+| Cause (vs Technical Failure) | Terrorism            |       3.34 | 2.69 to 4.14 |
+| Cause (vs Technical Failure) | Human Factor         |       2.97 | 2.72 to 3.25 |
+| Cause (vs Technical Failure) | Weather              |       2.42 | 2.07 to 2.83 |
+| Cause (vs Technical Failure) | Unknown              |       2.35 | 2.13 to 2.58 |
+| Flight type (vs Commercial)  | Military Government  |       1.90 | 1.70 to 2.13 |
+| Flight type (vs Commercial)  | Business             |       1.83 | 1.60 to 2.08 |
+| Flight type (vs Commercial)  | Specialised Services |       1.80 | 1.46 to 2.22 |
+
+The logistic regression shows the direction of each effect while holding
+the others constant. The table lists the eight strongest significant
+effects. An odds ratio above 1 means higher odds of a fatal crash than
+the comparison group in brackets, and below 1 means lower odds. These
+are associations in historical records, not causes.
+
+## What I’d take from this
+
+- **Phase of flight matters most.** Crashes mid-flight were fatal 78% of
+  the time, against 54% on landing. On its own it predicts a fatal crash
+  better than any other factor (AUC 0.63).
+- **Cause matters too.** Terrorism was the deadliest recorded cause (85%
+  fatal).
+- **Region adds little.** On its own it barely beats a coin toss at
+  predicting a fatal crash (AUC 0.54), and it explains 2.2% of the
+  variation in deaths.
+- **Commercial crashes are the bigger ones.** They kill more people on
+  average (13.6 vs 2.1 for Operational) and are only slightly more
+  likely to be fatal (63% vs 60%), which corrects my 2024 conclusion of
+  “no difference”.
+- **Fewer crashes are fatal now.** The share fell from 75% in the 1940s
+  to 52% in the 2010s.
+- **The model helps, with limits.** Together these factors predict a
+  fatal crash with an AUC of 0.76. That’s useful, but far from certain.
+
+## Limitations
+
+- **Only crashes are recorded.** With no data on flights flown, these
+  are patterns among crashes, not risks of flying.
+- **Some values are missing or uncertain.** 3,539 crashes had no record
+  of how many people were on board and were excluded. The cause is
+  unknown for 26% of crashes.
+- **Record-keeping has changed over a century.** It’s likely that small,
+  non-fatal incidents from early decades are under-recorded, which would
+  push early fatal shares up.
+- **Categories such as “Humanitarian” aren’t defined in the source.**
+
+## What changed since the 2024 version
+
+- **Data:** restored the dataset (it had been accidentally emptied on
+  GitHub) and used all of it instead of a random 1,000-crash sample.
+  Excluded crashes where the number on board wasn’t recorded.
+- **Question 1:** kept the t-test, ran it on the full data, explained
+  why it holds for skewed counts (the central limit theorem), and added
+  medians to describe a typical crash.
+- **Question 2:** corrected the proportion test. It was one-sided in the
+  wrong direction, which produced p = 1 and a wrong “no difference”
+  conclusion.
+- **Question 3:** answered the likelihood question with logistic
+  regression, and moved the ANOVA (plus Tukey’s multiple comparisons) to
+  the number of deaths, which is what ANOVA is built for. Charted fatal
+  *rates* rather than shares of all deaths.
+- **Question 4:** kept the linear regression, ran it on the full data,
+  checked its residuals, and added fatal shares by region.
+- **New sections:** time trend, phase of flight, humanitarian flights,
+  and a predictive model.
+
+<details>
+
+<summary>
+
+R session information
+</summary>
+
+``` r
+sessionInfo()
+```
+
+    ## R version 4.4.3 (2025-02-28)
+    ## Platform: aarch64-apple-darwin20
+    ## Running under: macOS 26.7.3
     ## 
-    ## Call:
-    ## lm(formula = total_fatalities ~ region, data = sampled_plane_crashes)
+    ## Matrix products: default
+    ## BLAS:   /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib 
+    ## LAPACK: /Library/Frameworks/R.framework/Versions/4.4-arm64/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.0
     ## 
-    ## Residuals:
-    ##    Min     1Q Median     3Q    Max 
-    ##  -7.00  -5.81  -2.92  -0.42 328.58 
+    ## locale:
+    ## [1] en_US.UTF-8/en_US.UTF-8/en_US.UTF-8/C/en_US.UTF-8/en_US.UTF-8
     ## 
-    ## Coefficients:
-    ##                       Estimate Std. Error t value Pr(>|t|)   
-    ## (Intercept)             6.0926     2.2266   2.736  0.00633 **
-    ## regionAntarctica       -2.0926    16.5130  -0.127  0.89918   
-    ## regionAsia              0.9074     2.4977   0.363  0.71647   
-    ## regionCentral America  -0.2801     3.0234  -0.093  0.92621   
-    ## regionEurope            0.3295     2.4607   0.134  0.89349   
-    ## regionNorth America    -3.1708     2.4225  -1.309  0.19086   
-    ## regionOceania          -1.7267     3.3893  -0.509  0.61054   
-    ## regionSouth America    -1.7270     2.7994  -0.617  0.53743   
-    ## ---
-    ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+    ## time zone: Europe/London
+    ## tzcode source: internal
     ## 
-    ## Residual standard error: 16.36 on 992 degrees of freedom
-    ## Multiple R-squared:  0.01017,    Adjusted R-squared:  0.003186 
-    ## F-statistic: 1.456 on 7 and 992 DF,  p-value: 0.1793
+    ## attached base packages:
+    ## [1] stats     graphics  grDevices datasets  utils     methods   base     
+    ## 
+    ## other attached packages:
+    ##  [1] ranger_0.18.0      forcats_1.0.1      yardstick_1.5.0    workflowsets_1.1.1
+    ##  [5] workflows_1.3.0    tune_2.1.0         tidyr_1.3.2        tailor_0.1.0      
+    ##  [9] rsample_1.3.2      recipes_1.4.0      purrr_1.2.2        parsnip_1.7.0     
+    ## [13] modeldata_1.6.0    infer_1.1.0        ggplot2_4.0.4      dplyr_1.2.1       
+    ## [17] dials_1.4.5        scales_1.4.0       broom_1.0.13       tidymodels_1.5.0  
+    ## [21] here_1.0.2        
+    ## 
+    ## loaded via a namespace (and not attached):
+    ##  [1] tidyselect_1.2.1    timeDate_4052.112   farver_2.1.2        S7_1.0.0           
+    ##  [5] fastmap_1.2.0       digest_0.6.37       rpart_4.1.24        timechange_0.4.0   
+    ##  [9] lifecycle_1.0.5     survival_3.8-3      magrittr_2.0.5      compiler_4.4.3     
+    ## [13] rlang_1.3.0         tools_4.4.3         yaml_2.3.10         data.table_1.18.6.1
+    ## [17] knitr_1.49          labeling_0.4.3      DiceDesign_1.10     RColorBrewer_1.1-3 
+    ## [21] withr_3.0.3         nnet_7.3-20         grid_4.4.3          sparsevctrs_0.4.0  
+    ## [25] future_1.82.0       globals_0.20.0      MASS_7.3-64         cli_3.6.6          
+    ## [29] rmarkdown_2.29      generics_0.1.4      rstudioapi_0.19.0   future.apply_1.21.0
+    ## [33] cachem_1.1.0        splines_4.4.3       parallel_4.4.3      vctrs_0.7.3        
+    ## [37] hardhat_1.4.4       Matrix_1.7-2        listenv_1.1.0       gower_1.0.2        
+    ## [41] glue_1.8.0          parallelly_1.50.0   codetools_0.2-20    lubridate_1.9.5    
+    ## [45] gtable_0.3.6        tibble_3.3.1        pillar_1.11.1       furrr_0.4.0        
+    ## [49] htmltools_0.5.8.1   ipred_0.9-16        lava_1.11           R6_2.6.1           
+    ## [53] rprojroot_2.1.1     conflicted_1.2.0    evaluate_1.0.3      lattice_0.22-6     
+    ## [57] backports_1.5.1     memoise_2.0.1       renv_1.1.8          class_7.3-23       
+    ## [61] Rcpp_1.1.2          prodlim_2026.03.11  xfun_0.51           pkgconfig_2.0.3
 
-The barplot above illustrates which regions in fact have the highest
-fatalities.
-
-Moreover, to examine the relationship between region and fatality count
-we shall construct a linear regression model. Linear regression is used
-to model the relationship between a dependent variable, in this instance
-*total_fatalities*, and one or more independent variables, *region*.
-
-The low F-statistic value, 1.456, indicates that *region* does not
-significantly explain a significant proportion of the variance in
-*total_fatalities*.
-
-The model has a very low R-squared value, suggesting that other factors
-are likely more influential in determining the number of fatalities in
-plane crashes.
-
-------------------------------------------------------------------------
-
-### Conclusion
-
-All in all, this analysis sheds insight into the factors influencing
-plane crash fatalities. Our findings indicate that certain flight types
-and crash causes significantly impact the severity and likelihood of
-fatalities, whereas regional differences appear to have a less
-pronounced effect.
-
-To further enhance the robustness of our conclusions, I would advise
-increasing the sample size to capture a broader range of incidents and
-reduce the impact of random variations.
-
-Additionally, sifting for outliers might highlight unique circumstances
-that warrant separate investigation and may even currently be skewing
-the overall results.
-
-Future studies could always consider incorporating a wider array of
-variables to develop a more comprehensive understanding of the factors
-that contribute to plane crash outcomes and ultimately better predict
-and mitigate the risks associated with aviation incidents.
+</details>
