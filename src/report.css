@@ -1,0 +1,205 @@
+/* Plane Crash Fatalities: report styling.
+   Same design system as the charts: aeronautical-chart magenta and blues,
+   Barlow Condensed for headings and labels, Barlow for reading text. */
+
+@import url("https://fonts.googleapis.com/css2?family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=Barlow+Condensed:wght@500;600&family=IBM+Plex+Mono&display=swap");
+
+:root {
+  --magenta: #B0287A;
+  --context: #A9C0D8;
+  --blue: #2F6DA3;
+  --ink: #14324F;
+  --text: #22384E;
+  --rule: #E7EBEF;
+  --paper: #FBFAF7;
+}
+
+html { background: var(--paper); }
+
+body {
+  background: var(--paper);
+  color: var(--text);
+  font-family: "Barlow", system-ui, sans-serif;
+  font-size: 17.5px;
+  line-height: 1.62;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 64px 28px 112px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Title block */
+#header {
+  border-bottom: 3px solid var(--magenta);
+  padding-bottom: 22px;
+  margin-bottom: 40px;
+}
+h1.title {
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  font-size: 50px;
+  line-height: 1.02;
+  color: var(--ink);
+  margin: 0 0 18px;
+}
+h4.author, h4.date {
+  font-family: "Barlow", sans-serif;
+  font-weight: 500;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--blue);
+  margin: 0;
+}
+h4.author { font-family: "Barlow Condensed", sans-serif; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink); margin-bottom: 4px; }
+/* With theme: null there is no header wrapper, so the rule sits under the date */
+h4.date {
+  padding-bottom: 22px;
+  border-bottom: 3px solid var(--magenta);
+  margin-bottom: 36px;
+}
+
+/* Section headings */
+h2 {
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  font-size: 27px;
+  line-height: 1.12;
+  color: var(--ink);
+  margin: 52px 0 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+/* No trailing gap at the end of a section */
+.section > :last-child { margin-bottom: 0; }
+h3 {
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
+  font-size: 20px;
+  color: var(--ink);
+  margin: 36px 0 10px;
+}
+
+p { margin: 0 0 1.05em; }
+strong { color: var(--ink); font-weight: 600; }
+em { font-style: italic; }
+
+a {
+  color: var(--magenta);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+a:hover { text-decoration-thickness: 2px; }
+
+ul { padding-left: 1.2em; margin: 0 0 1.2em; }
+li { margin: 0 0 0.45em; }
+li::marker { color: var(--magenta); }
+
+/* Charts */
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 30px 0 34px;
+}
+
+/* Tables */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 26px 0 36px;
+  font-size: 15.5px;
+  font-variant-numeric: tabular-nums;
+}
+thead th {
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--blue);
+  text-align: left;
+  vertical-align: bottom;
+  padding: 8px 12px 8px 0;
+  border-bottom: 2px solid var(--ink);
+}
+td {
+  padding: 9px 12px 9px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+th[style*="right"], td[style*="right"] { text-align: right; }
+tbody tr:hover { background: #F2F4F6; }
+
+/* Session info */
+details {
+  margin: 48px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+summary {
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 15px;
+  color: var(--blue);
+  cursor: pointer;
+}
+pre, code {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12.5px;
+}
+pre {
+  background: #F1F3F5;
+  color: var(--ink);
+  padding: 14px 16px;
+  overflow-x: auto;
+  border-radius: 2px;
+}
+p code, li code { background: #EEF1F4; padding: 1px 4px; border-radius: 2px; }
+
+@media (max-width: 600px) {
+  body { font-size: 16.5px; padding: 40px 18px 80px; }
+  h1.title { font-size: 38px; }
+  h2 { font-size: 23px; }
+}
+
+/* No rule on the first heading: the title block already has one */
+h4.date + .section > h2, #header + h2, #header + .section > h2, #header + div > h2 {
+  border-top: none;
+  padding-top: 0;
+  margin-top: 8px;
+}
+
+/* "View code" toggles with each chart and table */
+details.code-fold {
+  margin: 26px 0 0;
+  padding: 0;
+  border-top: none;
+}
+details.code-fold > summary {
+  display: inline-block;
+  list-style: none;
+  font-family: "Barlow Condensed", sans-serif;
+  font-weight: 600;
+  font-size: 13.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--blue);
+  border: 1px solid var(--context);
+  border-radius: 2px;
+  padding: 3px 10px 2px;
+  cursor: pointer;
+}
+details.code-fold > summary::-webkit-details-marker { display: none; }
+details.code-fold > summary::before { content: "+ "; color: var(--magenta); }
+details.code-fold[open] > summary::before { content: "\2212 "; }
+details.code-fold > summary:hover { border-color: var(--blue); }
+details.code-fold[open] > summary { margin-bottom: 10px; }
+h2 + details.code-fold { margin-top: 20px; margin-bottom: 22px; }
+details.code-fold pre { margin: 0; font-size: 12.5px; line-height: 1.5; }

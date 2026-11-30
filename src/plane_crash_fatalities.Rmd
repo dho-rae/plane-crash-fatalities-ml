@@ -1,44 +1,106 @@
 ---
 title: "What makes a plane crash deadly?"
 author: "Raeesa Dhoda"
-date: "First written August 2024 for CS555 Foundations of Machine Learning (Boston University); revised November 2026"
-output: github_document
+date: "First written at Boston University, August 2024. Revised November 2026"
+output:
+  github_document:
+    html_preview: false
+  html_document:
+    css: report.css
+    theme: null
+    highlight: null
+    self_contained: true
 ---
 
 ```{r setup, include=FALSE}
 # Packages (install once):
-# install.packages(c("here", "tidymodels", "ranger", "forcats"))
+# install.packages(c("here", "tidymodels", "ranger", "forcats", "showtext", "curl"))
 library(here)
 library(tidymodels)
 library(forcats)
 library(ranger) # random forest engine
+library(showtext)
 tidymodels_prefer()
+
+# Fonts: Barlow and Barlow Condensed, loaded from Google Fonts when the report knits
+requireNamespace("curl") # font_add_google() downloads with curl
+font_add_google("Barlow", "barlow")
+font_add_google("Barlow Condensed", "barlow_cond", regular.wt = 500, bold.wt = 600)
+showtext_auto()
+showtext_opts(dpi = 150)
 
 # Relative path so chart links in the rendered .md work on GitHub
 knitr::opts_chunk$set(
   echo = FALSE, message = FALSE, warning = FALSE,
-  fig.path = "../figures/", dpi = 150, fig.width = 8, fig.height = 4.5
+  fig.path = "../figures/", dpi = 150, fig.width = 8, fig.height = 4.5,
+  fig.showtext = TRUE,
+  dev.args = list(bg = "#FBFAF7") # page colour fills the whole image, not just the plot
 )
 
-# House style: one accent colour for the group under discussion, grey for the rest
-accent <- "#B5302F"
-grey <- "#9AA0A6"
+# Design system for this project, based on aeronautical navigation charts:
+# magenta for the one thing each chart is about, chart blues for everything else
+accent <- "#B0287A" # magenta: the highlight
+grey <- "#A9C0D8"   # pale chart blue: context
+blue <- "#2F6DA3"   # chart blue: labels and subtitles
+ink <- "#14324F"    # deep navy: titles and category names
+rule <- "#E7EBEF"   # empty squares and backgrounds
+paper <- "#FBFAF7"  # near-white page
 source_caption <- paste(
   "Source: Kaggle plane crashes dataset, 1918 to June 2022.",
   "Crashes with a recorded number of people on board."
 )
 theme_set(
-  theme_minimal(base_size = 11) +
+  theme_minimal(base_family = "barlow", base_size = 11) +
     theme(
-      plot.title = element_text(face = "bold"),
+      plot.background = element_rect(fill = paper, colour = NA),
+      panel.background = element_rect(fill = paper, colour = NA),
+      panel.grid = element_blank(),
+      plot.title = element_text(family = "barlow_cond", face = "bold", size = 16,
+                                colour = ink, lineheight = 1, margin = margin(b = 4)),
+      plot.subtitle = element_text(colour = blue, size = 11, margin = margin(b = 14)),
       plot.title.position = "plot",
-      plot.caption = element_text(colour = grey, hjust = 0),
+      plot.caption = element_text(colour = blue, size = 8.5, hjust = 0, margin = margin(t = 12)),
       plot.caption.position = "plot",
-      panel.grid.minor = element_blank(),
-      panel.grid.major.y = element_blank(),
-      plot.margin = margin(6, 24, 6, 6)
+      axis.text = element_text(family = "barlow_cond", colour = blue, size = 10.5),
+      axis.title = element_text(colour = blue, size = 10),
+      plot.margin = margin(14, 24, 10, 14)
     )
 )
+update_geom_defaults("text", list(family = "barlow_cond", colour = blue))
+
+# Titles are set in capitals, keeping decades as "1940s"
+ttl <- function(x) {
+  x <- gsub("([0-9])S\\b", "\\1s", toupper(x))
+  paste(strwrap(x, width = 72), collapse = "\n")
+}
+
+# Square chart: 20 squares per row, each worth 5% of that row's crashes
+square_chart <- function(data, label, highlight, title, subtitle) {
+  d <- data |>
+    mutate(label = {{ label }}, k = round(fatal_share * 20),
+           row = fct_reorder(label, fatal_share), hl = label == highlight)
+  squares <- d |>
+    select(row, k, hl) |>
+    tidyr::crossing(i = 1:20) |>
+    mutate(fill = case_when(i > k ~ "empty", hl ~ "hl", TRUE ~ "context"))
+  ggplot(squares, aes(i, row)) +
+    geom_point(aes(colour = fill), shape = 15, size = 4.4) +
+    geom_text(data = d, aes(x = 21.2, y = row, label = pct(fatal_share),
+                            colour = if_else(hl, "hl", "label")),
+              hjust = 0, size = 4.3, fontface = "bold") +
+    geom_text(data = d, aes(x = 23.6, y = row, label = num(n)),
+              hjust = 0, size = 3.6, colour = grey) +
+    annotate("text", x = 23.6, y = nrow(d) + 0.75, label = "CRASHES",
+             hjust = 0, size = 3, colour = grey) +
+    scale_colour_manual(values = c(empty = rule, hl = accent, context = grey, label = blue),
+                        guide = "none") +
+    scale_x_continuous(limits = c(0.5, 27), expand = c(0, 0)) +
+    scale_y_discrete(labels = toupper, expand = expansion(add = c(0.6, 1))) +
+    coord_cartesian(clip = "off") +
+    labs(title = ttl(title), subtitle = subtitle, x = NULL, y = NULL, caption = source_caption) +
+    theme(axis.text.x = element_blank(),
+          axis.text.y = element_text(colour = ink, size = 11.5))
+}
 
 # Small formatting helpers for numbers quoted in the text
 num <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
@@ -46,6 +108,15 @@ pct <- function(x, accuracy = 1) scales::percent(x, accuracy = accuracy)
 fmt_p <- function(p) ifelse(p < 0.001, "< 0.001", paste("=", formatC(p, digits = 2, format = "g")))
 people <- function(n) ifelse(n == 1, "1 person", paste(n, "people"))
 v2 <- function(v) sprintf("%.2f", v)
+d1 <- function(x) sprintf("%.1f", x)
+
+# Rates per flight, with exact Poisson 95% confidence limits
+rate_low <- function(events, exposure, per = 1e6) qchisq(0.025, 2 * events) / 2 / exposure * per
+rate_high <- function(events, exposure, per = 1e6) qchisq(0.975, 2 * (events + 1)) / 2 / exposure * per
+rates_caption <- paste(
+  "Sources: Kaggle plane crashes dataset; World Bank / ICAO air departures (CC BY 4.0).",
+  "Commercial crashes in countries reporting flight numbers."
+)
 pts <- function(x) paste(format(round(abs(x) * 100, 1), nsmall = 1), "percentage points")
 
 # Share of crashes with at least one death, by group
@@ -61,16 +132,33 @@ share_by <- function(data, var) {
     arrange(desc(fatal_share))
 }
 
+# In the styled HTML report, every chart and table gets a "View code" toggle.
+# The plain .md version for GitHub keeps the code hidden.
+if (isTRUE(knitr::pandoc_to(c("html", "html4", "html5")))) {
+  knitr::opts_chunk$set(echo = TRUE)
+  local({
+    default_source <- knitr::knit_hooks$get("source")
+    knitr::knit_hooks$set(source = function(x, options) {
+      if (isFALSE(options$fold)) return(default_source(x, options))
+      paste0(
+        "\n<details class=\"code-fold\">\n<summary>View code</summary>\n\n",
+        default_source(x, options),
+        "\n</details>\n"
+      )
+    })
+  })
+}
+
 set.seed(2024)
 ```
 
 ## Why this question
 
-Flying has never been safer, but crashes still happen, and some are far deadlier than others. This project asks what separates a crash that everyone walks away from and one that kills. It started as my final project for CS555 at Boston University in 2024, where I answered four questions with classical tests. Revisiting it in 2026, I fixed several mistakes in that version, used the full dataset, and added the step the module title promised: a model that predicts whether a crash will be fatal.
+Flying has never been safer, but crashes still happen, and some are far deadlier than others. This project asks what separates a crash that everyone walks away from and one that kills. It began in 2024 as four questions answered with classical statistical tests. Coming back to it in 2026, I corrected some of those answers, used the full dataset and took it a step further, to a model that predicts whether a crash will be fatal.
 
 The data covers aircraft accidents worldwide from 1918 to mid-2022, one row per crash, with the operator, type of flight, phase of flight, region, number of people on board, deaths and the recorded cause ([Kaggle](https://www.kaggle.com/code/abeperez/exploring-trends-on-passenger-airline-crashes)).
 
-One thing to keep in mind throughout: the data only contains crashes. With no record of how many flights took place, nothing here says how risky it is to fly. It describes what tends to happen *once a crash has occurred*.
+On its own, a list of crashes can't say how risky flying is, because it doesn't record how many flights went without incident. So I added the number of commercial airline flights each year from 1970 to 2019 ([World Bank, from ICAO data](https://data.worldbank.org/indicator/IS.AIR.DPRT)). Throughout the report, commercial crashes are also shown *per million flights*, alongside the results for all crashes. For other kinds of flying there are no flight counts, so those results describe what happens once a crash has occurred.
 
 ## Preparing the data
 
@@ -121,6 +209,84 @@ phase_rank_text <- if (single_auc$factor[1] == "Phase of flight") {
 } else {
   paste("second to", tolower(single_auc$factor[1]))
 }
+
+# Flight counts: departures by airlines registered in each country (World Bank, ICAO data)
+rate_years <- 1970:2019
+recent_years <- 2000:2019
+
+# World Bank files end each row with a comma, which adds an unnamed column; drop it
+drop_unnamed <- function(d) d[nzchar(names(d))]
+
+countries_wb <- read.csv(here("data", "world_bank_countries.csv"),
+                         fileEncoding = "UTF-8-BOM", check.names = FALSE) |>
+  drop_unnamed() |>
+  filter(Region != "") |>
+  transmute(iso3 = `Country Code`, wb_region = Region, wb_name = TableName)
+
+# Crash-data country names that differ from the World Bank's
+name_fixes <- c(
+  "United States of America" = "USA", "Russia" = "RUS", "Venezuela" = "VEN",
+  "Democratic Republic of Congo" = "COD", "Congo" = "COG", "Iran" = "IRN",
+  "Turkey" = "TUR", "Bahamas" = "BHS", "Laos" = "LAO", "Vietnam" = "VNM",
+  "Puerto Rico" = "PRI", "Somalia" = "SOM", "South Korea" = "KOR",
+  "North Korea" = "PRK", "Egypt" = "EGY", "Ivory Coast" = "CIV",
+  "Kyrgyzstan" = "KGZ", "Fiji Islands" = "FJI", "Comoros Islands" = "COM",
+  "Czech Republic" = "CZE", "Slovakia" = "SVK", "Macedonia" = "MKD",
+  "Samoa Islands (Western Samoa)" = "WSM", "Yemen" = "YEM", "Syria" = "SYR",
+  "Saint Vincent and Grenadines" = "VCT", "Saint Lucia" = "LCA",
+  "Saint Kitts and Nevis" = "KNA", "Antigua" = "ATG", "Guam Island" = "GUM",
+  "Micronesia" = "FSM", "Salvador" = "SLV", "Gambia" = "GMB",
+  "Timor Leste" = "TLS", "Guinea Bissau" = "GNB", "Swaziland" = "SWZ",
+  "Palestine" = "PSE"
+)
+iso_lookup <- c(setNames(countries_wb$iso3, countries_wb$wb_name), name_fixes)
+crashes <- crashes |> mutate(iso3 = unname(iso_lookup[country]))
+
+# Each country's region as the crash data records it
+crash_region_of <- crashes |>
+  filter(!is.na(iso3)) |>
+  count(iso3, region) |>
+  group_by(iso3) |>
+  slice_max(n, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  transmute(iso3, region = as.character(region))
+
+departures <- read.csv(here("data", "world_bank_departures.csv"), skip = 4,
+                       fileEncoding = "UTF-8-BOM", check.names = FALSE) |>
+  drop_unnamed() |>
+  rename(iso3 = `Country Code`) |>
+  semi_join(countries_wb, by = "iso3") |>
+  select(iso3, matches("^[0-9]{4}$")) |>
+  mutate(across(-iso3, as.numeric)) |>
+  pivot_longer(-iso3, names_to = "year", values_to = "departures", values_drop_na = TRUE) |>
+  mutate(year = as.integer(year)) |>
+  filter(year %in% rate_years) |>
+  left_join(crash_region_of, by = "iso3") |>
+  left_join(countries_wb |> select(iso3, wb_region), by = "iso3") |>
+  # Countries with flights but no crashes in the data take their World Bank region
+  mutate(region = coalesce(region, case_when(
+    iso3 %in% c("ASM", "NRU") ~ "Oceania",
+    wb_region == "North America" ~ "North America",
+    wb_region == "Europe & Central Asia" ~ "Europe",
+    wb_region == "Latin America & Caribbean" ~ "Central America",
+    wb_region == "Sub-Saharan Africa" ~ "Africa",
+    TRUE ~ "Asia"
+  )))
+
+# Commercial crashes count towards rates only where that country reported flights that year
+commercial_all <- crashes |> filter(flight_type == "Commercial", year %in% rate_years)
+commercial <- commercial_all |> semi_join(departures, by = c("iso3", "year"))
+n_comm_dropped <- nrow(commercial_all) - nrow(commercial)
+dropped_countries <- commercial_all |>
+  anti_join(departures, by = c("iso3", "year")) |>
+  count(country, sort = TRUE) |>
+  slice_head(n = 3)
+
+dep_by_decade <- departures |>
+  mutate(decade = paste0(floor(year / 10) * 10, "s")) |>
+  group_by(decade) |>
+  summarise(departures = sum(departures), .groups = "drop")
+recent_departures <- sum(departures$departures[departures$year %in% recent_years])
 ```
 
 The raw file has `r num(n_raw)` crashes. I removed `r num(n_no_location)` with no country or region, or with the region recorded only as "World".
@@ -128,6 +294,8 @@ The raw file has `r num(n_raw)` crashes. I removed `r num(n_no_location)` with n
 I then removed a further `r num(n_zero_board)` crashes that list **zero people on board**. This was the most important fix. Some of these crashes still record deaths (an RAF crash in 1944 lists 13 crew killed and nobody on board), and survivors are calculated as people on board minus deaths, so they come out negative. A zero here means "not recorded", not "empty aircraft". Because only `r pct(zero_board_fatal)` of those rows record any deaths, leaving them in made crashes look far less deadly than they were, and it quietly skewed every result in the 2024 version.
 
 That leaves **`r num(nrow(crashes))` crashes**, up to `r last_date`. In `r pct(overall_fatal)` of them at least one person died, and in `r pct(all_killed)` nobody on board survived.
+
+For the rates per flight, I matched each commercial crash from 1970 to 2019 to its country's flight count for that year. A crash counts only if its country reported flights that year, which leaves out `r num(n_comm_dropped)` of `r num(nrow(commercial_all))` commercial crashes. Most are in `r paste(dropped_countries$country, collapse = ", ")`, largely Soviet-era crashes from before the World Bank series covers those countries. I stopped at 2019 because the pandemic upended flying in 2020 and 2021.
 
 ## Has it changed over time?
 
@@ -139,22 +307,77 @@ by_decade <- crashes |>
 peak <- by_decade |> filter(n >= 100) |> slice_max(fatal_share, n = 1)
 d2010 <- by_decade |> filter(decade == "2010s")
 
-ggplot(by_decade, aes(decade, fatal_share, fill = decade == peak$decade)) +
-  geom_col(width = 0.7) +
-  geom_text(aes(label = pct(fatal_share)), vjust = -0.4, size = 3.2, colour = "grey30") +
+ggplot(by_decade, aes(decade)) +
+  geom_col(aes(y = 1), fill = rule, width = 0.72) +
+  geom_col(aes(y = fatal_share, fill = decade == peak$decade), width = 0.72) +
+  geom_text(aes(y = fatal_share, label = round(fatal_share * 100),
+                colour = decade == peak$decade),
+            vjust = -0.5, size = 3.9, fontface = "bold") +
   scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
-  scale_y_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
+  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = blue), guide = "none") +
+  scale_y_continuous(limits = c(0, 1), expand = c(0, 0)) +
   labs(
-    title = paste0(
+    title = ttl(paste0(
       "Crashes were deadliest in the ", peak$decade, " (", pct(peak$fatal_share),
-      " fatal); by the 2010s the share was ", pct(d2010$fatal_share)
-    ),
-    subtitle = "Share of crashes with at least one death, by decade",
+      " fatal); by the 2010s, ", pct(d2010$fatal_share)
+    )),
+    subtitle = "Out of every 100 crashes, how many killed at least one person",
     x = NULL, y = NULL, caption = source_caption
-  )
+  ) +
+  theme(axis.text.y = element_blank())
 ```
 
 The 1940s stand out, which fits a decade dominated by wartime military flying. Since the 1980s the share of crashes that kill someone has fallen steadily. The 1910s and 2020s have few crashes (`r num(by_decade$n[by_decade$decade == "1910s"])` and `r num(by_decade$n[by_decade$decade == "2020s"])`), and the 2020s only run to mid-2022, so I wouldn't read much into either end.
+
+```{r time_trend_rates}
+rates_decade <- commercial |>
+  group_by(decade) |>
+  summarise(crashes = n(), fatal_crashes = sum(fatal), .groups = "drop") |>
+  inner_join(dep_by_decade, by = "decade") |>
+  mutate(crash_rate = crashes / departures * 1e6,
+         fatal_rate = fatal_crashes / departures * 1e6)
+r70 <- rates_decade |> filter(decade == "1970s")
+r10 <- rates_decade |> filter(decade == "2010s")
+
+yearly <- departures |>
+  group_by(year) |>
+  summarise(departures = sum(departures), .groups = "drop") |>
+  left_join(commercial |> count(year, name = "crashes"), by = "year") |>
+  mutate(crashes = coalesce(crashes, 0L), rate = crashes / departures * 1e6)
+trend_lm <- lm(log(rate) ~ year, data = filter(yearly, crashes > 0))
+annual_change <- exp(coef(trend_lm)[["year"]]) - 1
+annual_ci <- exp(confint(trend_lm)["year", ]) - 1
+trend_p <- summary(trend_lm)$coefficients["year", "Pr(>|t|)"]
+growth <- yearly$departures[yearly$year == max(rate_years)] /
+  yearly$departures[yearly$year == min(rate_years)]
+
+rates_decade |>
+  select(decade, crash_rate, fatal_rate) |>
+  pivot_longer(-decade, names_to = "measure", values_to = "rate") |>
+  mutate(measure = factor(measure, levels = c("crash_rate", "fatal_rate"))) |>
+  ggplot(aes(decade, rate, fill = measure)) +
+  geom_col(position = position_dodge(width = 0.78), width = 0.72) +
+  geom_text(aes(label = d1(rate), colour = measure),
+            position = position_dodge(width = 0.78), vjust = -0.5, size = 3.8, fontface = "bold") +
+  scale_fill_manual(values = c(crash_rate = grey, fatal_rate = accent),
+                    labels = c("ALL COMMERCIAL CRASHES", "FATAL CRASHES"), name = NULL) +
+  scale_colour_manual(values = c(crash_rate = blue, fatal_rate = accent), guide = "none") +
+  scale_y_continuous(limits = c(0, max(rates_decade$crash_rate) * 1.12), expand = c(0, 0)) +
+  labs(
+    title = ttl(paste0(
+      "Commercial crashes fell from ", d1(r70$crash_rate), " per million flights in the 1970s to ",
+      d1(r10$crash_rate), " in the 2010s"
+    )),
+    subtitle = "Commercial crashes per million departures, by decade",
+    x = NULL, y = NULL, caption = rates_caption
+  ) +
+  theme(axis.text.y = element_blank(), legend.position = "top",
+        legend.justification = "left", legend.location = "plot",
+        legend.text = element_text(family = "barlow_cond", colour = ink, size = 10.5),
+        legend.key.size = unit(10, "pt"))
+```
+
+Counting flights shows how much safer airline travel has become. The share of crashes that kill someone has fallen, but crashes themselves have become far rarer: from `r d1(r70$crash_rate)` commercial crashes per million flights in the 1970s to `r d1(r10$crash_rate)` in the 2010s, and from `r d1(r70$fatal_rate)` fatal crashes per million flights to `r d1(r10$fatal_rate)`. A regression of the yearly crash rate (on a log scale) on year puts the average fall at `r pct(-annual_change, 0.1)` a year (95% CI `r pct(-annual_ci[2], 0.1)` to `r pct(-annual_ci[1], 0.1)`, p `r fmt_p(trend_p)`). All this while the number of flights grew about `r round(growth, 1)`-fold.
 
 ## Question 1: Do Commercial and Operational crashes kill different numbers of people?
 
@@ -194,17 +417,20 @@ ggplot(type_summary, aes(mean, fct_reorder(flight_type, mean),
                          colour = flight_type %in% c("Commercial", "Operational"))) +
   geom_linerange(aes(xmin = low, xmax = high), linewidth = 1) +
   geom_point(size = 3) +
-  geom_text(aes(label = one_dp(mean)), vjust = -1, size = 3.2, colour = "grey30") +
+  geom_text(aes(label = one_dp(mean), colour = flight_type %in% c("Commercial", "Operational")),
+            vjust = -1.1, size = 3.8, fontface = "bold") +
   scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
   scale_x_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.08))) +
   labs(
-    title = paste0(
+    title = ttl(paste0(
       top_mean$flight_type, " crashes killed the most people on average (",
       one_dp(top_mean$mean), " per crash)"
-    ),
+    )),
     subtitle = "Mean deaths per crash, with 95% confidence interval",
     x = "Mean deaths per crash", y = NULL, caption = source_caption
-  )
+  ) +
+  scale_y_discrete(labels = toupper) +
+  theme(axis.text.y = element_text(colour = ink, size = 11.5))
 ```
 
 Commercial and Operational are the two most common types of flight in the data, so they were the natural pair to compare, and a two-sample t-test is still the right tool. Deaths per crash are very lopsided: most crashes kill a handful of people and a few kill hundreds. That made me doubt the t-test at first, but with `r num(n_c)` Commercial and `r num(n_o)` Operational crashes, the central limit theorem means each group's average is close to normally distributed, which is what the test relies on.
@@ -242,6 +468,8 @@ The 2024 version concluded there was no difference here, with p = 1. That p-valu
 
 Running it properly (two-sided, on the cleaned data), `r pct(share_c, 0.1)` of Commercial crashes and `r pct(share_o, 0.1)` of Operational crashes killed at least one person. `r q2_higher` crashes were more likely to be fatal (p `r fmt_p(q2_test$p.value)`), though the gap is modest: between `r format(round(q2_ci[1] * 100, 1), nsmall = 1)` and `r pts(q2_ci[2])` with 95% confidence. Put together with Question 1, Commercial crashes are only slightly more likely to kill someone, but they kill more people when they do.
 
+Flight counts only exist for airlines, so these two types can't be compared per flight. For commercial flights alone, there were `r d1(r10$crash_rate)` crashes per million flights in the 2010s, `r d1(r10$fatal_rate)` of them fatal.
+
 ## Question 3: Does the cause of a crash affect whether anyone dies?
 
 ```{r q3_crash_cause}
@@ -277,20 +505,11 @@ cause_means <- crashes |>
 top_mean_cause <- cause_means |> slice_max(mean, n = 1)
 sd_ratio <- max(cause_means$sd) / min(cause_means$sd)
 
-ggplot(cause, aes(fatal_share, fct_reorder(crash_cause, fatal_share),
-                  fill = crash_cause == top_cause$crash_cause)) +
-  geom_col(width = 0.7) +
-  geom_text(aes(label = pct(fatal_share)), hjust = -0.15, size = 3.2, colour = "grey30") +
-  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
-  scale_x_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
-  labs(
-    title = paste0(
-      top_cause$crash_cause, " crashes were the most likely to be fatal (",
-      pct(top_cause$fatal_share), ")"
-    ),
-    subtitle = "Share of crashes with at least one death, by recorded cause",
-    x = NULL, y = NULL, caption = source_caption
-  )
+square_chart(
+  cause, as.character(crash_cause), as.character(top_cause$crash_cause),
+  title = paste0(top_cause$crash_cause, " crashes were the most likely to be fatal"),
+  subtitle = "Share of crashes with at least one death, by recorded cause. Each square is 5% of crashes"
+)
 
 knitr::kable(
   cause |>
@@ -315,6 +534,32 @@ In 2024 I used an ANOVA here, but I ran it on the yes/no fatality indicator. ANO
 
 I also changed the chart: the old one showed each cause's share of *all* deaths, which mostly reflected how common each cause is, so it couldn't back up the claim about terrorism. One caveat: the cause is "Unknown" for `r pct(unknown_share)` of crashes.
 
+```{r q3_cause_rates}
+cause_rates <- commercial |>
+  filter(decade %in% c("1970s", "2010s")) |>
+  count(decade, crash_cause) |>
+  inner_join(dep_by_decade, by = "decade") |>
+  mutate(rate = n / departures * 1e7) |>
+  select(crash_cause, decade, rate) |>
+  pivot_wider(names_from = decade, values_from = rate, values_fill = 0) |>
+  mutate(change = `2010s` / `1970s` - 1) |>
+  arrange(desc(`1970s`))
+biggest_fall <- cause_rates |> slice_min(change, n = 1)
+all_fell <- all(cause_rates$change < 0)
+
+knitr::kable(
+  cause_rates |>
+    transmute(
+      Cause = crash_cause,
+      `1970s, per 10 million flights` = v2(`1970s`),
+      `2010s, per 10 million flights` = v2(`2010s`),
+      Change = paste0(if_else(change > 0, "+", ""), pct(change))
+    )
+)
+```
+
+Per flight, `r if (all_fell) "every recorded cause of commercial crashes became rarer" else "most recorded causes of commercial crashes became rarer"` between the 1970s and the 2010s. `r biggest_fall$crash_cause` fell the most, from `r v2(biggest_fall[["1970s"]])` to `r v2(biggest_fall[["2010s"]])` crashes per 10 million flights. So although `r tolower(top_cause$crash_cause)` crashes are the most likely to be fatal, they're now among the rarest.
+
 ## Question 4: Does region matter?
 
 ```{r q4_region}
@@ -329,20 +574,14 @@ region_plot <- region |> filter(n >= 100)
 top_region <- region_plot |> slice_max(fatal_share, n = 1)
 low_region <- region_plot |> slice_min(fatal_share, n = 1)
 
-ggplot(region_plot, aes(fatal_share, fct_reorder(region, fatal_share),
-                        fill = region == top_region$region)) +
-  geom_col(width = 0.7) +
-  geom_text(aes(label = pct(fatal_share)), hjust = -0.15, size = 3.2, colour = "grey30") +
-  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
-  scale_x_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
-  labs(
-    title = paste0(
-      "Fatal shares by region sit between ", pct(low_region$fatal_share),
-      " and ", pct(top_region$fatal_share), ", a narrower spread than by cause"
-    ),
-    subtitle = "Share of crashes with at least one death, regions with 100 or more crashes",
-    x = NULL, y = NULL, caption = source_caption
-  )
+square_chart(
+  region_plot, as.character(region), as.character(top_region$region),
+  title = paste0(
+    "Fatal shares by region sit between ", pct(low_region$fatal_share),
+    " and ", pct(top_region$fatal_share), ", a narrower spread than by cause"
+  ),
+  subtitle = "Share of crashes with at least one death, regions with 100 or more crashes. Each square is 5%"
+)
 ```
 
 I kept the linear regression from 2024, with deaths per crash as the outcome and region as the predictor, and ran it on the full data. Region comes out as statistically significant (F = `r one_dp(region_f[1])`, p `r fmt_p(region_p)`), but that's mainly because the dataset is so large. It explains just `r pct(region_r2, 0.1)` of the variation in deaths per crash (R²), which agrees with the 2024 finding that region tells us very little.
@@ -352,40 +591,118 @@ ggplot(tibble(resid = resid(region_lm)), aes(sample = resid)) +
   geom_qq(colour = grey, size = 0.6, alpha = 0.6) +
   geom_qq_line(colour = accent, linewidth = 0.8) +
   labs(
-    title = "The residuals are far from normal: a few very deadly crashes sit well off the line",
+    title = ttl("The residuals are far from normal: a few very deadly crashes sit well off the line"),
     subtitle = "Normal Q-Q plot of residuals from the region regression",
     x = "Expected under a normal distribution", y = "Residual (deaths)",
     caption = source_caption
   )
 ```
 
-The residual plot shows the regression's limits. If its assumptions held, the points would follow the red line. Instead, a small number of crashes with hundreds of deaths sit far above it. So I'd trust the regression's broad message (region explains little) more than its exact coefficients. Comparing the share of fatal crashes by region, as in the chart above, avoids the problem. `r top_region$region` has the highest share (`r pct(top_region$fatal_share)`) and `r low_region$region` the lowest (`r pct(low_region$fatal_share)`). Antarctica, with `r region$n[region$region == "Antarctica"]` crashes, is left off the chart.
+The residual plot shows the regression's limits. If its assumptions held, the points would follow the magenta line. Instead, a small number of crashes with hundreds of deaths sit far above it. So I'd trust the regression's broad message (region explains little) more than its exact coefficients. Comparing the share of fatal crashes by region, as in the chart above, avoids the problem. `r top_region$region` has the highest share (`r pct(top_region$fatal_share)`) and `r low_region$region` the lowest (`r pct(low_region$fatal_share)`). Antarctica, with `r region$n[region$region == "Antarctica"]` crashes, is left off the chart.
 
-## New: phase of flight
+```{r q4_region_rates, fig.height = 4.5}
+region_rates <- commercial |>
+  filter(year %in% recent_years) |>
+  mutate(region = as.character(region)) |>
+  group_by(region) |>
+  summarise(crashes = n(), fatal_crashes = sum(fatal), .groups = "drop") |>
+  inner_join(
+    departures |>
+      filter(year %in% recent_years) |>
+      group_by(region) |>
+      summarise(departures = sum(departures), .groups = "drop"),
+    by = "region"
+  ) |>
+  mutate(
+    rate = fatal_crashes / departures * 1e6,
+    low = rate_low(fatal_crashes, departures),
+    high = rate_high(fatal_crashes, departures)
+  )
+top_rate_region <- region_rates |> slice_max(rate, n = 1)
+low_rate_region <- region_rates |> slice_min(rate, n = 1)
+rate_fold <- top_rate_region$rate / low_rate_region$rate
+
+ggplot(region_rates, aes(rate, fct_reorder(region, rate),
+                         colour = region == top_rate_region$region)) +
+  geom_linerange(aes(xmin = low, xmax = high), linewidth = 1) +
+  geom_point(size = 3) +
+  geom_text(aes(label = v2(rate)), vjust = -1.1, size = 3.8, fontface = "bold") +
+  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_x_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.08))) +
+  scale_y_discrete(labels = toupper) +
+  labs(
+    title = ttl(paste0(
+      top_rate_region$region, " had ", round(rate_fold), " times as many fatal commercial crashes per flight as ",
+      low_rate_region$region
+    )),
+    subtitle = "Fatal commercial crashes per million departures, 2000 to 2019, with 95% confidence interval",
+    x = "Fatal crashes per million departures", y = NULL, caption = rates_caption
+  ) +
+  theme(axis.text.y = element_text(colour = ink, size = 11.5))
+
+knitr::kable(
+  region_rates |>
+    left_join(region |> mutate(region = as.character(region)) |> select(region, fatal_share),
+              by = "region") |>
+    arrange(desc(rate)) |>
+    transmute(
+      Region = region,
+      `Share of crashes fatal (all flights, 1918 to 2022)` = pct(fatal_share),
+      `Fatal commercial crashes per million flights (2000 to 2019)` = v2(rate)
+    )
+)
+```
+
+Allowing for how much flying each region does changes the regional story. By share of crashes that were fatal, the regions sit close together. Per flight, they don't: from 2000 to 2019, `r top_rate_region$region` had `r v2(top_rate_region$rate)` fatal commercial crashes per million flights, about `r round(rate_fold)` times `r low_rate_region$region`'s `r v2(low_rate_region$rate)`. So region says little about whether a crash will kill anyone, but a lot about how likely a crash is in the first place. These regional rates are approximate: flights are counted by where an airline is registered, crashes by where they happen.
+
+## Phase of flight
 
 ```{r flight_phase}
 phase <- share_by(crashes, flight_phase) |> filter(flight_phase != "Unknown")
 top_phase <- phase |> slice_max(fatal_share, n = 1)
 landing <- phase |> filter(flight_phase == "Landing (descent or approach)")
 
-ggplot(phase, aes(fatal_share, fct_reorder(flight_phase, fatal_share),
-                  fill = flight_phase == top_phase$flight_phase)) +
-  geom_col(width = 0.7) +
-  geom_text(aes(label = paste0(pct(fatal_share), "  (", num(n), " crashes)")),
-            hjust = -0.08, size = 3.2, colour = "grey30") +
-  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
-  scale_x_continuous(labels = scales::percent, limits = c(0, 1.15),
-                     breaks = seq(0, 1, 0.25), expand = c(0, 0)) +
-  labs(
-    title = paste0(
-      "Crashes mid-flight were the deadliest: ", pct(top_phase$fatal_share), " were fatal"
-    ),
-    subtitle = "Share of crashes with at least one death, by phase of flight",
-    x = NULL, y = NULL, caption = source_caption
-  )
+phase_label <- function(x) recode(
+  as.character(x),
+  "Flight" = "In flight", "Takeoff (climb)" = "Take-off",
+  "Landing (descent or approach)" = "Landing"
+)
+square_chart(
+  phase, phase_label(flight_phase), phase_label(top_phase$flight_phase),
+  title = paste0(pct(top_phase$fatal_share), " of crashes in the air were fatal, the most of any phase of flight"),
+  subtitle = "Share of crashes with at least one death, by phase of flight. Each square is 5% of crashes"
+)
 ```
 
 The 2024 version dropped this column. Crashes in the air, away from the runway, were fatal `r pct(top_phase$fatal_share)` of the time, compared with `r pct(landing$fatal_share)` for crashes during landing, which are more common but often survivable. Crashes on the ground, while taxiing or parked, were fatal much less often.
+
+```{r phase_rates}
+phase_rates <- commercial |>
+  filter(year %in% recent_years, flight_phase != "Unknown") |>
+  group_by(flight_phase) |>
+  summarise(crashes = n(), fatal_crashes = sum(fatal), .groups = "drop") |>
+  mutate(
+    per_10m = crashes / recent_departures * 1e7,
+    fatal_per_10m = fatal_crashes / recent_departures * 1e7,
+    share = fatal_crashes / crashes
+  ) |>
+  arrange(desc(fatal_per_10m))
+most_frequent <- phase_rates |> slice_max(per_10m, n = 1)
+most_fatal_per_flight <- phase_rates |> slice_max(fatal_per_10m, n = 1)
+in_flight <- phase_rates |> filter(flight_phase == "Flight")
+
+knitr::kable(
+  phase_rates |>
+    transmute(
+      Phase = phase_label(flight_phase),
+      `Crashes per 10 million flights` = v2(per_10m),
+      `Share fatal` = pct(share),
+      `Fatal crashes per 10 million flights` = v2(fatal_per_10m)
+    )
+)
+```
+
+Counting per flight adds a twist. For commercial flights from 2000 to 2019, `r tolower(phase_label(most_frequent$flight_phase))` crashes were by far the most common (`r v2(most_frequent$per_10m)` per 10 million flights). Only `r pct(most_frequent$share)` of them were fatal, yet there were so many that `r tolower(phase_label(most_fatal_per_flight$flight_phase))` produced the most fatal crashes per flight (`r v2(most_fatal_per_flight$fatal_per_10m)` per 10 million), more than crashes in the air (`r v2(in_flight$fatal_per_10m)`). A crash in the air is the most likely to kill, but per flight, the riskiest moment is coming in to land.
 
 To compare factors on an equal footing, I fitted a logistic regression with each factor on its own and measured how well it separates fatal from survivable crashes using ROC AUC (0.5 is a coin toss, 1 is perfect). Phase of flight comes out `r phase_rank_text`.
 
@@ -396,7 +713,7 @@ knitr::kable(
 )
 ```
 
-## New: humanitarian flights
+## Humanitarian flights
 
 ```{r humanitarian}
 hum <- crashes |>
@@ -431,14 +748,17 @@ hum_ops <- hum_only |> count(operator, sort = TRUE) |> slice_head(n = 5)
 
 ggplot(hum_decade, aes(decade, n, fill = decade == hum_peak$decade)) +
   geom_col(width = 0.7) +
-  geom_text(aes(label = n), vjust = -0.4, size = 3.2, colour = "grey30") +
+  geom_text(aes(label = n, colour = decade == hum_peak$decade),
+            vjust = -0.5, size = 3.9, fontface = "bold") +
   scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = blue), guide = "none") +
   scale_y_continuous(limits = c(0, max(hum_decade$n) * 1.12), expand = c(0, 0)) +
   labs(
-    title = "Humanitarian crashes only became common from the 1970s",
+    title = ttl("Humanitarian crashes only became common from the 1970s"),
     subtitle = "Number of crashes on humanitarian flights, by decade (2020s run to mid-2022)",
     x = NULL, y = NULL, caption = source_caption
-  )
+  ) +
+  theme(axis.text.y = element_blank())
 ```
 
 Humanitarian data is the field I'm moving into, so I wanted to see how these flights compare. The dataset doesn't define "Humanitarian", and its operators suggest a broad mix of aid, rescue, medical and firefighting work. The operators that appear most often are `r paste(hum_ops$operator[1:3], collapse = "; ")`. Sécurité civile is France's civil-protection service, whose aircraft largely fight forest fires.
@@ -455,7 +775,7 @@ The four questions look at one factor at a time. The model asks how well all of 
 - The predictors are flight type, phase of flight, region, recorded cause, year, and the number of people on board (log-transformed).
 - Anything that directly encodes the outcome (deaths and survivors) is left out.
 - I held back 25% of crashes as a test set and compared two models using 5-fold cross-validation on the rest:
-  - a **logistic regression**, the classification method taught in CS555, with flexible (spline) terms for year and aircraft size;
+  - a **logistic regression**, with flexible (spline) terms for year and aircraft size, which keeps the effect of each factor easy to read;
   - a **random forest**, which can pick up interactions between factors on its own.
 
 ```{r model_fit}
@@ -544,20 +864,23 @@ roc_data <- bind_rows(
 ggplot(roc_data, aes(1 - specificity, sensitivity, colour = model == best_model)) +
   geom_abline(linetype = "dashed", colour = grey) +
   geom_path(aes(group = model), linewidth = 0.9) +
-  annotate("text", x = 0.62, y = 0.3, label = best_model, colour = accent, hjust = 0, size = 3.5) +
-  annotate("text", x = 0.62, y = 0.22, label = other_model, colour = grey, hjust = 0, size = 3.5) +
-  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+  annotate("text", x = 0.6, y = 0.3, label = toupper(best_model), colour = accent,
+           hjust = 0, size = 4.2, fontface = "bold") +
+  annotate("text", x = 0.6, y = 0.22, label = toupper(other_model), colour = blue,
+           hjust = 0, size = 4.2, fontface = "bold") +
+  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = blue), guide = "none") +
   scale_x_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
   scale_y_continuous(labels = scales::percent, limits = c(0, 1), expand = c(0, 0)) +
   coord_equal() +
   labs(
-    title = paste0("The ", tolower(best_model), " separates fatal crashes best (AUC ",
-                   round(auc(best_model), 2), ")"),
+    title = ttl(paste0("The ", tolower(best_model), " separates fatal crashes best (AUC ",
+                   round(auc(best_model), 2), ")")),
     subtitle = "ROC curves on the held-out test set; the dashed line is random guessing",
     x = "Survivable crashes wrongly flagged as fatal",
     y = "Fatal crashes correctly flagged",
     caption = "Source: Kaggle plane crashes dataset, 1918 to June 2022."
-  )
+  ) +
+  theme(panel.grid.major = element_line(colour = rule, linewidth = 0.4))
 ```
 
 On crashes the models had never seen, the `r tolower(best_model)` reached a ROC AUC of `r round(auc(best_model), 2)`, against `r round(auc(other_model), 2)` for the `r tolower(other_model)`. AUC is the chance that the model rates a randomly chosen fatal crash as riskier than a randomly chosen survivable one: 0.5 is a coin toss, 1 is perfect. Its accuracy was `r pct(acc(best_model), 0.1)`. Simply guessing "fatal" every time would score `r pct(baseline_acc, 0.1)`, so the model adds real but limited information. Much of what decides whether people survive a crash (speed, terrain, fire, rescue) isn't in the data.
@@ -577,12 +900,16 @@ importance <- tibble(variable = names(importance), importance = importance) |>
 top_var <- importance |> slice_max(importance, n = 1)
 
 ggplot(importance, aes(importance, fct_reorder(variable, importance),
-                       fill = variable == top_var$variable)) +
-  geom_col(width = 0.7) +
-  scale_fill_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
+                       colour = variable == top_var$variable)) +
+  geom_segment(aes(x = 0, xend = importance, yend = fct_reorder(variable, importance)),
+               colour = rule, linewidth = 1.6) +
+  geom_point(size = 4) +
+  scale_colour_manual(values = c(`TRUE` = accent, `FALSE` = grey), guide = "none") +
   scale_x_continuous(limits = c(0, 1.05), expand = c(0, 0), breaks = NULL) +
+  scale_y_discrete(labels = toupper) +
+  theme(axis.text.y = element_text(colour = ink, size = 11.5)) +
   labs(
-    title = paste0(top_var$variable, " carries the most weight in the random forest"),
+    title = ttl(paste0(top_var$variable, " carries the most weight in the random forest")),
     subtitle = "Permutation importance: how much accuracy drops when a variable is shuffled (top = 1)",
     x = NULL, y = NULL, caption = source_caption
   )
@@ -628,31 +955,25 @@ The logistic regression shows the direction of each effect while holding the oth
 
 - **Phase of flight matters most.** Crashes mid-flight were fatal `r pct(top_phase$fatal_share)` of the time, against `r pct(landing$fatal_share)` on landing. On its own it predicts a fatal crash better than any other factor (AUC `r v2(auc_of("Phase of flight"))`).
 - **Cause matters too.** `r top_cause$crash_cause` was the deadliest recorded cause (`r pct(top_cause$fatal_share)` fatal).
-- **Region adds little.** On its own it barely beats a coin toss at predicting a fatal crash (AUC `r v2(auc_of("Region"))`), and it explains `r pct(region_r2, 0.1)` of the variation in deaths.
+- **Landing is the riskiest moment per flight.** Landing crashes are less often fatal, but they happen so often that they produce the most fatal commercial crashes per flight.
+- **Region matters for how often, not how deadly.** On its own it barely predicts whether a crash is fatal (AUC `r v2(auc_of("Region"))`), but per flight `r top_rate_region$region` had about `r round(rate_fold)` times `r low_rate_region$region`'s rate of fatal commercial crashes from 2000 to 2019.
 - **Commercial crashes are the bigger ones.** They kill more people on average (`r one_dp(mean_c)` vs `r one_dp(mean_o)` for Operational) and are only slightly more likely to be fatal (`r pct(share_c)` vs `r pct(share_o)`), which corrects my 2024 conclusion of "no difference".
-- **Fewer crashes are fatal now.** The share fell from `r pct(peak$fatal_share)` in the `r peak$decade` to `r pct(d2010$fatal_share)` in the 2010s.
+- **Flying is far safer than it was.** Commercial crashes fell from `r d1(r70$crash_rate)` to `r d1(r10$crash_rate)` per million flights between the 1970s and the 2010s, about `r pct(-annual_change)` fewer each year, and a smaller share of crashes are fatal (`r pct(peak$fatal_share)` in the `r peak$decade`, `r pct(d2010$fatal_share)` in the 2010s).
 - **The model helps, with limits.** Together these factors predict a fatal crash with an AUC of `r round(auc(best_model), 2)`. That's useful, but far from certain.
 
 ## Limitations
 
-- **Only crashes are recorded.** With no data on flights flown, these are patterns among crashes, not risks of flying.
+- **Flight counts cover airlines only, from 1970 to 2019.** Rates per flight are for commercial crashes. Flights are counted by where an airline is registered and crashes by where they happen, so regional rates are approximate. `r num(n_comm_dropped)` commercial crashes in countries without flight figures for that year are left out of the rates. Other kinds of flying have no flight counts, so for them the report describes only what happens once a crash has occurred.
 - **Some values are missing or uncertain.** `r num(n_zero_board)` crashes had no record of how many people were on board and were excluded. The cause is unknown for `r pct(unknown_share)` of crashes.
 - **Record-keeping has changed over a century.** It's likely that small, non-fatal incidents from early decades are under-recorded, which would push early fatal shares up.
 - **Categories such as "Humanitarian" aren't defined in the source.**
 
-## What changed since the 2024 version
-
-- **Data:** restored the dataset (it had been accidentally emptied on GitHub) and used all of it instead of a random 1,000-crash sample. Excluded crashes where the number on board wasn't recorded.
-- **Question 1:** kept the t-test, ran it on the full data, explained why it holds for skewed counts (the central limit theorem), and added medians to describe a typical crash.
-- **Question 2:** corrected the proportion test. It was one-sided in the wrong direction, which produced p = 1 and a wrong "no difference" conclusion.
-- **Question 3:** answered the likelihood question with logistic regression, and moved the ANOVA (plus Tukey's multiple comparisons) to the number of deaths, which is what ANOVA is built for. Charted fatal *rates* rather than shares of all deaths.
-- **Question 4:** kept the linear regression, ran it on the full data, checked its residuals, and added fatal shares by region.
-- **New sections:** time trend, phase of flight, humanitarian flights, and a predictive model.
-
 <details>
-<summary>R session information</summary>
+<summary>Reproducibility</summary>
 
-```{r session_info, echo = TRUE}
+The report reads `data/plane_crashes_database.csv` (Kaggle), plus `data/world_bank_departures.csv` and `data/world_bank_countries.csv` (World Bank indicator IS.AIR.DPRT, from ICAO data, licensed CC BY 4.0), and builds from a fresh R session with `source("render.R")`, using the package versions recorded in `renv.lock`. The R code is in `src/plane_crash_fatalities.Rmd` in the [GitHub repository](https://github.com/dho-rae/Plane-Crash-Fatalities-ML).
+
+```{r session_info, echo = TRUE, fold = FALSE}
 sessionInfo()
 ```
 

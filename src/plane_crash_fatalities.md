@@ -1,18 +1,16 @@
 What makes a plane crash deadly?
 ================
 Raeesa Dhoda
-First written August 2024 for CS555 Foundations of Machine Learning
-(Boston University); revised November 2026
+First written at Boston University, August 2024. Revised November 2026
 
 ## Why this question
 
 Flying has never been safer, but crashes still happen, and some are far
 deadlier than others. This project asks what separates a crash that
-everyone walks away from and one that kills. It started as my final
-project for CS555 at Boston University in 2024, where I answered four
-questions with classical tests. Revisiting it in 2026, I fixed several
-mistakes in that version, used the full dataset, and added the step the
-module title promised: a model that predicts whether a crash will be
+everyone walks away from and one that kills. It began in 2024 as four
+questions answered with classical statistical tests. Coming back to it
+in 2026, I corrected some of those answers, used the full dataset and
+took it a step further, to a model that predicts whether a crash will be
 fatal.
 
 The data covers aircraft accidents worldwide from 1918 to mid-2022, one
@@ -20,10 +18,15 @@ row per crash, with the operator, type of flight, phase of flight,
 region, number of people on board, deaths and the recorded cause
 ([Kaggle](https://www.kaggle.com/code/abeperez/exploring-trends-on-passenger-airline-crashes)).
 
-One thing to keep in mind throughout: the data only contains crashes.
-With no record of how many flights took place, nothing here says how
-risky it is to fly. It describes what tends to happen *once a crash has
-occurred*.
+On its own, a list of crashes can’t say how risky flying is, because it
+doesn’t record how many flights went without incident. So I added the
+number of commercial airline flights each year from 1970 to 2019 ([World
+Bank, from ICAO
+data](https://data.worldbank.org/indicator/IS.AIR.DPRT)). Throughout the
+report, commercial crashes are also shown *per million flights*,
+alongside the results for all crashes. For other kinds of flying there
+are no flight counts, so those results describe what happens once a
+crash has occurred.
 
 ## Preparing the data
 
@@ -42,6 +45,14 @@ skewed every result in the 2024 version.
 That leaves **24,369 crashes**, up to 3 June 2022. In 66% of them at
 least one person died, and in 46% nobody on board survived.
 
+For the rates per flight, I matched each commercial crash from 1970 to
+2019 to its country’s flight count for that year. A crash counts only if
+its country reported flights that year, which leaves out 515 of 3,656
+commercial crashes. Most are in Russia, Ukraine, Taiwan, largely
+Soviet-era crashes from before the World Bank series covers those
+countries. I stopped at 2019 because the pandemic upended flying in 2020
+and 2021.
+
 ## Has it changed over time?
 
 ![](../figures/time_trend-1.png)<!-- -->
@@ -50,6 +61,16 @@ The 1940s stand out, which fits a decade dominated by wartime military
 flying. Since the 1980s the share of crashes that kill someone has
 fallen steadily. The 1910s and 2020s have few crashes (64 and 252), and
 the 2020s only run to mid-2022, so I wouldn’t read much into either end.
+
+![](../figures/time_trend_rates-1.png)<!-- -->
+
+Counting flights shows how much safer airline travel has become. The
+share of crashes that kill someone has fallen, but crashes themselves
+have become far rarer: from 7.4 commercial crashes per million flights
+in the 1970s to 1.3 in the 2010s, and from 5.2 fatal crashes per million
+flights to 0.6. A regression of the yearly crash rate (on a log scale)
+on year puts the average fall at 4.3% a year (95% CI 3.9% to 4.8%, p \<
+0.001). All this while the number of flights grew about 4-fold.
 
 ## Question 1: Do Commercial and Operational crashes kill different numbers of people?
 
@@ -97,6 +118,10 @@ confidence. Put together with Question 1, Commercial crashes are only
 slightly more likely to kill someone, but they kill more people when
 they do.
 
+Flight counts only exist for airlines, so these two types can’t be
+compared per flight. For commercial flights alone, there were 1.3
+crashes per million flights in the 2010s, 0.6 of them fatal.
+
 ## Question 3: Does the cause of a crash affect whether anyone dies?
 
 ![](../figures/q3_crash_cause-1.png)<!-- -->
@@ -133,6 +158,20 @@ deaths, which mostly reflected how common each cause is, so it couldn’t
 back up the claim about terrorism. One caveat: the cause is “Unknown”
 for 26% of crashes.
 
+| Cause | 1970s, per 10 million flights | 2010s, per 10 million flights | Change |
+|:---|:---|:---|:---|
+| Human Factor | 35.64 | 7.02 | -80% |
+| Technical Failure | 14.73 | 2.86 | -81% |
+| Unknown | 14.63 | 1.74 | -88% |
+| Weather | 4.22 | 0.56 | -87% |
+| Terrorism | 2.47 | 0.06 | -98% |
+| Other | 2.37 | 0.53 | -78% |
+
+Per flight, every recorded cause of commercial crashes became rarer
+between the 1970s and the 2010s. Terrorism fell the most, from 2.47 to
+0.06 crashes per 10 million flights. So although terrorism crashes are
+the most likely to be fatal, they’re now among the rarest.
+
 ## Question 4: Does region matter?
 
 ![](../figures/q4_region-1.png)<!-- -->
@@ -147,15 +186,36 @@ finding that region tells us very little.
 ![](../figures/q4_residuals-1.png)<!-- -->
 
 The residual plot shows the regression’s limits. If its assumptions
-held, the points would follow the red line. Instead, a small number of
-crashes with hundreds of deaths sit far above it. So I’d trust the
+held, the points would follow the magenta line. Instead, a small number
+of crashes with hundreds of deaths sit far above it. So I’d trust the
 regression’s broad message (region explains little) more than its exact
 coefficients. Comparing the share of fatal crashes by region, as in the
 chart above, avoids the problem. Asia has the highest share (71%) and
 Africa the lowest (58%). Antarctica, with 31 crashes, is left off the
 chart.
 
-## New: phase of flight
+![](../figures/q4_region_rates-1.png)<!-- -->
+
+| Region | Share of crashes fatal (all flights, 1918 to 2022) | Fatal commercial crashes per million flights (2000 to 2019) |
+|:---|:---|:---|
+| Africa | 58% | 3.58 |
+| South America | 68% | 2.46 |
+| Central America | 65% | 2.02 |
+| Oceania | 64% | 1.20 |
+| Asia | 71% | 0.76 |
+| North America | 65% | 0.53 |
+| Europe | 64% | 0.28 |
+
+Allowing for how much flying each region does changes the regional
+story. By share of crashes that were fatal, the regions sit close
+together. Per flight, they don’t: from 2000 to 2019, Africa had 3.58
+fatal commercial crashes per million flights, about 13 times Europe’s
+0.28. So region says little about whether a crash will kill anyone, but
+a lot about how likely a crash is in the first place. These regional
+rates are approximate: flights are counted by where an airline is
+registered, crashes by where they happen.
+
+## Phase of flight
 
 ![](../figures/flight_phase-1.png)<!-- -->
 
@@ -163,6 +223,22 @@ The 2024 version dropped this column. Crashes in the air, away from the
 runway, were fatal 78% of the time, compared with 54% for crashes during
 landing, which are more common but often survivable. Crashes on the
 ground, while taxiing or parked, were fatal much less often.
+
+| Phase | Crashes per 10 million flights | Share fatal | Fatal crashes per 10 million flights |
+|:---|:---|:---|:---|
+| Landing | 9.76 | 36% | 3.47 |
+| In flight | 2.88 | 78% | 2.26 |
+| Take-off | 3.89 | 51% | 1.98 |
+| Parking | 0.14 | 25% | 0.03 |
+| Taxiing | 0.31 | 11% | 0.03 |
+
+Counting per flight adds a twist. For commercial flights from 2000 to
+2019, landing crashes were by far the most common (9.76 per 10 million
+flights). Only 36% of them were fatal, yet there were so many that
+landing produced the most fatal crashes per flight (3.47 per 10
+million), more than crashes in the air (2.26). A crash in the air is the
+most likely to kill, but per flight, the riskiest moment is coming in to
+land.
 
 To compare factors on an equal footing, I fitted a logistic regression
 with each factor on its own and measured how well it separates fatal
@@ -176,7 +252,7 @@ perfect). Phase of flight comes out ahead of every other factor.
 | Flight type     | 0.57               |
 | Region          | 0.54               |
 
-## New: humanitarian flights
+## Humanitarian flights
 
 ![](../figures/humanitarian-1.png)<!-- -->
 
@@ -214,8 +290,8 @@ known after an investigation.
   left out.
 - I held back 25% of crashes as a test set and compared two models using
   5-fold cross-validation on the rest:
-  - a **logistic regression**, the classification method taught in
-    CS555, with flexible (spline) terms for year and aircraft size;
+  - a **logistic regression**, with flexible (spline) terms for year and
+    aircraft size, which keeps the effect of each factor easy to read;
   - a **random forest**, which can pick up interactions between factors
     on its own.
 
@@ -266,22 +342,33 @@ are associations in historical records, not causes.
   better than any other factor (AUC 0.63).
 - **Cause matters too.** Terrorism was the deadliest recorded cause (85%
   fatal).
-- **Region adds little.** On its own it barely beats a coin toss at
-  predicting a fatal crash (AUC 0.54), and it explains 2.2% of the
-  variation in deaths.
+- **Landing is the riskiest moment per flight.** Landing crashes are
+  less often fatal, but they happen so often that they produce the most
+  fatal commercial crashes per flight.
+- **Region matters for how often, not how deadly.** On its own it barely
+  predicts whether a crash is fatal (AUC 0.54), but per flight Africa
+  had about 13 times Europe’s rate of fatal commercial crashes from 2000
+  to 2019.
 - **Commercial crashes are the bigger ones.** They kill more people on
   average (13.6 vs 2.1 for Operational) and are only slightly more
   likely to be fatal (63% vs 60%), which corrects my 2024 conclusion of
   “no difference”.
-- **Fewer crashes are fatal now.** The share fell from 75% in the 1940s
-  to 52% in the 2010s.
+- **Flying is far safer than it was.** Commercial crashes fell from 7.4
+  to 1.3 per million flights between the 1970s and the 2010s, about 4%
+  fewer each year, and a smaller share of crashes are fatal (75% in the
+  1940s, 52% in the 2010s).
 - **The model helps, with limits.** Together these factors predict a
   fatal crash with an AUC of 0.76. That’s useful, but far from certain.
 
 ## Limitations
 
-- **Only crashes are recorded.** With no data on flights flown, these
-  are patterns among crashes, not risks of flying.
+- **Flight counts cover airlines only, from 1970 to 2019.** Rates per
+  flight are for commercial crashes. Flights are counted by where an
+  airline is registered and crashes by where they happen, so regional
+  rates are approximate. 515 commercial crashes in countries without
+  flight figures for that year are left out of the rates. Other kinds of
+  flying have no flight counts, so for them the report describes only
+  what happens once a crash has occurred.
 - **Some values are missing or uncertain.** 3,539 crashes had no record
   of how many people were on board and were excluded. The cause is
   unknown for 26% of crashes.
@@ -290,32 +377,20 @@ are associations in historical records, not causes.
   push early fatal shares up.
 - **Categories such as “Humanitarian” aren’t defined in the source.**
 
-## What changed since the 2024 version
-
-- **Data:** restored the dataset (it had been accidentally emptied on
-  GitHub) and used all of it instead of a random 1,000-crash sample.
-  Excluded crashes where the number on board wasn’t recorded.
-- **Question 1:** kept the t-test, ran it on the full data, explained
-  why it holds for skewed counts (the central limit theorem), and added
-  medians to describe a typical crash.
-- **Question 2:** corrected the proportion test. It was one-sided in the
-  wrong direction, which produced p = 1 and a wrong “no difference”
-  conclusion.
-- **Question 3:** answered the likelihood question with logistic
-  regression, and moved the ANOVA (plus Tukey’s multiple comparisons) to
-  the number of deaths, which is what ANOVA is built for. Charted fatal
-  *rates* rather than shares of all deaths.
-- **Question 4:** kept the linear regression, ran it on the full data,
-  checked its residuals, and added fatal shares by region.
-- **New sections:** time trend, phase of flight, humanitarian flights,
-  and a predictive model.
-
 <details>
 
 <summary>
 
-R session information
+Reproducibility
 </summary>
+
+The report reads `data/plane_crashes_database.csv` (Kaggle), plus
+`data/world_bank_departures.csv` and `data/world_bank_countries.csv`
+(World Bank indicator IS.AIR.DPRT, from ICAO data, licensed CC BY 4.0),
+and builds from a fresh R session with `source("render.R")`, using the
+package versions recorded in `renv.lock`. The R code is in
+`src/plane_crash_fatalities.Rmd` in the [GitHub
+repository](https://github.com/dho-rae/Plane-Crash-Fatalities-ML).
 
 ``` r
 sessionInfo()
@@ -339,29 +414,30 @@ sessionInfo()
     ## [1] stats     graphics  grDevices datasets  utils     methods   base     
     ## 
     ## other attached packages:
-    ##  [1] ranger_0.18.0      forcats_1.0.1      yardstick_1.5.0    workflowsets_1.1.1
-    ##  [5] workflows_1.3.0    tune_2.1.0         tidyr_1.3.2        tailor_0.1.0      
-    ##  [9] rsample_1.3.2      recipes_1.4.0      purrr_1.2.2        parsnip_1.7.0     
-    ## [13] modeldata_1.6.0    infer_1.1.0        ggplot2_4.0.4      dplyr_1.2.1       
-    ## [17] dials_1.4.5        scales_1.4.0       broom_1.0.13       tidymodels_1.5.0  
-    ## [21] here_1.0.2        
+    ##  [1] showtext_0.9-8     showtextdb_3.0     sysfonts_0.8.9     ranger_0.18.0     
+    ##  [5] forcats_1.0.1      yardstick_1.5.0    workflowsets_1.1.1 workflows_1.3.0   
+    ##  [9] tune_2.1.0         tidyr_1.3.2        tailor_0.1.0       rsample_1.3.2     
+    ## [13] recipes_1.4.0      purrr_1.2.2        parsnip_1.7.0      modeldata_1.6.0   
+    ## [17] infer_1.1.0        ggplot2_4.0.4      dplyr_1.2.1        dials_1.4.5       
+    ## [21] scales_1.4.0       broom_1.0.13       tidymodels_1.5.0   here_1.0.2        
     ## 
     ## loaded via a namespace (and not attached):
     ##  [1] tidyselect_1.2.1    timeDate_4052.112   farver_2.1.2        S7_1.0.0           
     ##  [5] fastmap_1.2.0       digest_0.6.37       rpart_4.1.24        timechange_0.4.0   
     ##  [9] lifecycle_1.0.5     survival_3.8-3      magrittr_2.0.5      compiler_4.4.3     
     ## [13] rlang_1.3.0         tools_4.4.3         yaml_2.3.10         data.table_1.18.6.1
-    ## [17] knitr_1.49          labeling_0.4.3      DiceDesign_1.10     RColorBrewer_1.1-3 
-    ## [21] withr_3.0.3         nnet_7.3-20         grid_4.4.3          sparsevctrs_0.4.0  
-    ## [25] future_1.82.0       globals_0.20.0      MASS_7.3-64         cli_3.6.6          
-    ## [29] rmarkdown_2.29      generics_0.1.4      rstudioapi_0.19.0   future.apply_1.21.0
-    ## [33] cachem_1.1.0        splines_4.4.3       parallel_4.4.3      vctrs_0.7.3        
-    ## [37] hardhat_1.4.4       Matrix_1.7-2        listenv_1.1.0       gower_1.0.2        
-    ## [41] glue_1.8.0          parallelly_1.50.0   codetools_0.2-20    lubridate_1.9.5    
-    ## [45] gtable_0.3.6        tibble_3.3.1        pillar_1.11.1       furrr_0.4.0        
-    ## [49] htmltools_0.5.8.1   ipred_0.9-16        lava_1.11           R6_2.6.1           
-    ## [53] rprojroot_2.1.1     conflicted_1.2.0    evaluate_1.0.3      lattice_0.22-6     
-    ## [57] backports_1.5.1     memoise_2.0.1       renv_1.1.8          class_7.3-23       
-    ## [61] Rcpp_1.1.2          prodlim_2026.03.11  xfun_0.51           pkgconfig_2.0.3
+    ## [17] knitr_1.49          labeling_0.4.3      curl_8.2.0          DiceDesign_1.10    
+    ## [21] RColorBrewer_1.1-3  withr_3.0.3         nnet_7.3-20         grid_4.4.3         
+    ## [25] sparsevctrs_0.4.0   future_1.82.0       globals_0.20.0      MASS_7.3-64        
+    ## [29] cli_3.6.6           rmarkdown_2.29      generics_0.1.4      rstudioapi_0.19.0  
+    ## [33] future.apply_1.21.0 cachem_1.1.0        splines_4.4.3       parallel_4.4.3     
+    ## [37] vctrs_0.7.3         hardhat_1.4.4       Matrix_1.7-2        jsonlite_1.9.1     
+    ## [41] listenv_1.1.0       gower_1.0.2         glue_1.8.0          parallelly_1.50.0  
+    ## [45] codetools_0.2-20    lubridate_1.9.5     gtable_0.3.6        tibble_3.3.1       
+    ## [49] pillar_1.11.1       furrr_0.4.0         htmltools_0.5.8.1   ipred_0.9-16       
+    ## [53] lava_1.11           R6_2.6.1            conflicted_1.2.0    rprojroot_2.1.1    
+    ## [57] evaluate_1.0.3      lattice_0.22-6      backports_1.5.1     memoise_2.0.1      
+    ## [61] renv_1.1.8          class_7.3-23        Rcpp_1.1.2          prodlim_2026.03.11 
+    ## [65] xfun_0.51           pkgconfig_2.0.3
 
 </details>
