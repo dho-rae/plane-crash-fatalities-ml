@@ -1,13 +1,15 @@
 ---
 title: "Plane Crash Fatalities"
-output: pdf_document
+output: github_document
 date: "2024-08-14"
 ---
 
 ```{r setup, include=FALSE}
-install.packages("grid")
+# Packages: install once with install.packages("here")
+library(here)
 
-library(grid)
+# Relative path so chart links in the rendered .md work on GitHub
+knitr::opts_chunk$set(fig.path = "../figures/", dpi = 150)
 ```
 
 # Plane Crash Fatalities
@@ -41,7 +43,7 @@ The objective of this research is to assess the relationship between various fac
 ------------------------------------------------------------------------
 
 ```{r load_data}
-plane_crashes <- read.csv("/Users/raeesauser/Desktop/CS555_Foundations_of_Machine_Learning/Plane Crashes Database.csv")
+plane_crashes <- read.csv(here("data", "plane_crashes_database.csv"), fileEncoding = "UTF-8-BOM")
 plane_crashes <- data.frame(plane_crashes)
 plane_crashes$year <- substr(plane_crashes$date, 1, 4)
 plane_crashes$date <- NULL
@@ -71,7 +73,7 @@ We also take a random sample of 1000 records to lessen the computational load an
 
 #### Question 1: Is there a significant difference in the number of fatalities between the two most frequent flight types?
 
-```{r pressure, echo=FALSE}
+```{r q1_flight_type_fatalities, echo=FALSE}
 flight_type_counts <- table(plane_crashes$flight_type)
 
 sorted_flight_type_counts <- sort(flight_type_counts, decreasing = TRUE)
@@ -114,7 +116,7 @@ The boxplot corroborates the t-test even by exhibiting a greater variability in 
 
 #### Question 2: Is there a significant difference in the proportion of flights that result in fatalities between Commercial and Operational flights?
 
-```{r pressure, echo=FALSE}
+```{r q2_flight_type_proportions, echo=FALSE}
 #Proportion Test
 
 flight_type1 <- "Commercial"
@@ -156,7 +158,7 @@ Ultimately, there is no significant evidence to support the claim that the propo
 
 #### Question 3: Does the cause of the crash significantly affect the likelihood of fatalities?
 
-```{r pressure, echo=FALSE}
+```{r q3_crash_cause, echo=FALSE}
 #ANOVA
 
 fatalities_by_crash_cause <- aggregate(total_fatalities ~ crash_cause, 
@@ -206,7 +208,7 @@ Given these, we can conclude that the causes of crashes do play a significant ro
 
 #### Question 4: How does the region affect the number of fatalities in plane crashes?
 
-```{r pressure, echo=FALSE}
+```{r q4_region, echo=FALSE}
 #Simple Linear Regression
 
 fatalities_by_region <- aggregate(total_fatalities ~ region, 
