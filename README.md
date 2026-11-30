@@ -2,7 +2,7 @@
 
 Some plane crashes leave everyone walking away; others kill everyone on board. Using a century of crash records (1918 to 2022) and fifty years of airline flight counts, this project looks at what separates the two, how the picture has changed over time, and how well a model can tell them apart.
 
-**[Read the full report →](https://dho-rae.github.io/Plane-Crash-Fatalities-ML/)**  (styled, with the R code behind every chart)
+**[Read the full report →](https://dho-rae.github.io/plane-crash-fatalities-ml/)**  (styled, with the R code behind every chart)
 or the [plain version on GitHub](src/plane_crash_fatalities.md).
 
 ![Commercial crashes per million flights, by decade](figures/time_trend_rates-1.png)

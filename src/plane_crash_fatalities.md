@@ -390,7 +390,7 @@ The report reads `data/plane_crashes_database.csv` (Kaggle), plus
 and builds from a fresh R session with `source("render.R")`, using the
 package versions recorded in `renv.lock`. The R code is in
 `src/plane_crash_fatalities.Rmd` in the [GitHub
-repository](https://github.com/dho-rae/Plane-Crash-Fatalities-ML).
+repository](https://github.com/dho-rae/plane-crash-fatalities-ml).
 
 ``` r
 sessionInfo()
