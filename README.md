@@ -1,5 +1,7 @@
 # What makes a plane crash deadly?
 
+[![report builds](https://github.com/dho-rae/plane-crash-fatalities-ml/actions/workflows/report.yml/badge.svg)](https://github.com/dho-rae/plane-crash-fatalities-ml/actions/workflows/report.yml)
+
 Some plane crashes leave everyone walking away; others kill everyone on board. Using a century of crash records (1918 to 2022) and fifty years of airline flight counts, this project looks at what separates the two, how the picture has changed over time, and how well a model can tell them apart.
 
 **[Read the full report →](https://dho-rae.github.io/plane-crash-fatalities-ml/)**  (styled, with the R code behind every chart)
