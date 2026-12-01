@@ -26,7 +26,25 @@ section <- function(from, to) {
 claims <- paste(section("## What I found", "## Data"), section("**Cleaning.**", "## Method"))
 figures <- unique(regmatches(claims, gregexpr("[0-9][0-9,]*(\\.[0-9]+)?(%|×)?", claims))[[1]])
 
-report <- paste(readLines("src/plane_crash_fatalities.md", encoding = "UTF-8", warn = FALSE), collapse = " ")
+report_lines <- readLines("src/plane_crash_fatalities.md", encoding = "UTF-8", warn = FALSE)
+report <- paste(report_lines, collapse = " ")
+
+# The random forest's test-set accuracy can differ in the first decimal place
+# between operating systems (ranger's random numbers come from the system's C++
+# library), so that one figure is allowed to be within 1 percentage point of
+# the README. Every other figure must match exactly.
+rf_row <- grep("^\\| Random forest \\|", report_lines, value = TRUE)
+rf_accuracy <- if (length(rf_row)) as.numeric(sub("%", "", trimws(strsplit(rf_row[1], "\\|")[[1]][5]))) else NA
+model_claim <- regmatches(claims, regexpr("[0-9.]+(?=% accuracy)", claims, perl = TRUE))
+if (length(model_claim)) {
+  claimed <- as.numeric(model_claim)
+  check(!is.na(rf_accuracy) && abs(rf_accuracy - claimed) <= 1,
+        sprintf("random forest accuracy is %s%% in the rebuilt report, the README says %s%%", rf_accuracy, claimed))
+  figures <- setdiff(figures, paste0(model_claim, "%"))
+  cat(sprintf("Random forest accuracy: %s%% rebuilt, %s%% in the README (allowed to differ by up to 1 point).\n",
+              rf_accuracy, claimed))
+}
+
 missing <- figures[!vapply(figures, function(f) grepl(f, report, fixed = TRUE), logical(1))]
 check(length(missing) == 0,
       paste("README figures not found in the rebuilt report:", paste(missing, collapse = ", ")))
